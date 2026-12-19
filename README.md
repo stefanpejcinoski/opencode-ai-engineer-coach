@@ -23,8 +23,8 @@ in OpenCode Desktop **Settings → Extensions → Plugins**.
 
 ## Repository layout
 
-- `packages/opencode-plugin/` — server plugin (Coach service, RPC contract, tools/agent/commands),
-  built-in rule engine (`src/core/`), and native OpenCode Desktop GUI (`gui/`).
-- `crates/`, `tools/`, `fixtures/` — earlier Rust sidecar/parser foundation and its golden fixtures
-  (still tested, not used by the current TypeScript server plugin).
-- `prd/`, `docs/` — PRD set, design doc, and implementation plan.
+- `packages/opencode-plugin/` — the complete OpenCode plugin package: server plugin (Coach service,
+  RPC contract, tools/agent/commands), TypeScript analytics core + rule engine (`src/core/`), and
+  native OpenCode Desktop GUI (`gui/`). No sidecar process or Rust toolchain is required.
+- `fixtures/`, `tools/` — test fixtures and the fixture generator used by the plugin tests.
+- `prd/`, `docs/` — PRD set, design doc, and historical plan.

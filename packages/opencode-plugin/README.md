@@ -27,8 +27,9 @@ renders the reports with OpenCode's native plugin UI. Nothing leaves your machin
 
 - Node.js ≥ 22 and npm (for development/tests).
 - OpenCode Desktop with GUI plugin support (contract `1.22`).
-- The Rust toolchain is only needed for the experimental `crates/` sidecar code kept in this
-  repository; the installed OpenCode plugin runs entirely from TypeScript.
+
+The whole backend and frontend ship as one TypeScript OpenCode plugin package; there is no Rust
+sidecar, native binary, or extra build step.
 
 ## Build and test
 
@@ -38,9 +39,6 @@ npm install
 npm test
 npm run typecheck
 ```
-
-The separately maintained Rust sidecar experiment still builds with `npm run build:sidecar` /
-`npm run smoke` from the repository root using Cargo, but it is not used by the OpenCode plugin.
 
 ## Install / load in OpenCode Desktop
 

@@ -1,7 +1,0 @@
-[workspace]
-resolver = "2"
-members = [
-    "crates/coach-model",
-    "crates/coach-parse",
-    "crates/coach-sidecar",
-]

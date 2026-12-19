@@ -1,5 +1,9 @@
 import { Plugin } from "@opencode/plugin";
-import type { ProgressParams } from "./handlers";
+export type ProgressParams = {
+  phase: number;
+  pct: number;
+  detail: string;
+};
 import {
   CoachService,
   validateCuriosityFilter,

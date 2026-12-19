@@ -8,8 +8,6 @@
     "./gui-experimental": "./gui/plugin.toml"
   },
   "scripts": {
-    "build:sidecar": "node scripts/build-sidecar.mjs",
-    "smoke": "node scripts/smoke-sidecar.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc --noEmit -p gui/tsconfig.json"
   },
@@ -26,5 +24,13 @@
     "vitest": "^3.0.0"
   },
   "description": "Local AI coding analytics and coaching for OpenCode Desktop",
-  "license": "MIT"
+  "license": "MIT",
+  "files": [
+    "src",
+    "gui",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  }
 }
