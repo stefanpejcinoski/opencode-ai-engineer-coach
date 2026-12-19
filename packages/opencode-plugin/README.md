@@ -17,9 +17,11 @@ renders the reports with OpenCode's native plugin UI. Nothing leaves your machin
   Rules (list, source editor, live test, save, NL draft), Rule Playground, Data Explorer,
   Skill Finder opportunities, Context Health (Context Quality, Context Management, Prompt Cache,
   Token Types), and Level Up (Learning, Achievements, Agentic SDLC, Share).
-- **Coaching agent surface**: 13 `coach_*` tools (summary, activity, credits, codeProduction, flow,
-  patterns, insights, wellbeing, workflows, harnessComparison, sessions, contextHealth, timeline),
-  a `coach` agent, and `/coach-summary`, `/coach-improve`, `/coach-compare`, `/coach-flow` commands.
+- **Coaching agent surface**: 12 `coach_*` tools (summary, activity, credits, codeProduction, flow,
+  patterns, insights, wellbeing, workflows, sessions, contextHealth, timeline), a `coach` agent, and
+  `/coach-summary`, `/coach-improve`, `/coach-flow` commands.
+- **OpenCode-only surface**: no harness selector, harness comparison, or per-harness breakdowns. The
+  analytics core still tags sessions as `harness: "OpenCode"` internally for rule semantics.
 - **Exports**: summary Markdown/JSON via the `getSummaryExport` RPC and the Share page copy action.
 - **Data sources**: OpenCode SQLite databases (both the current `session_v2` / `session_message` /
   `session_part` schema and the older `session` / `message` / `part` schema) plus legacy JSON
@@ -72,7 +74,7 @@ re-read OpenCode logs after new sessions.
 - `npm run typecheck`: both the Node server project and the GUI project (shipped
   `@opencode/plugin/gui-experimental/tsconfig.json`) pass.
 - Live OpenCode server RPC verified against the local OpenCode V2 database (session/request counts,
-  dashboard bundles, anti-patterns, context health, summary export) and the 13 Coach tools appeared
+  dashboard bundles, anti-patterns, context health, summary export) and the 12 Coach tools appeared
   in the session tool catalog.
 - The native GUI host rendering (panel/window lifecycle, click-through flows in the real Desktop
   window) is covered by mocked tests and static typechecking; interactive Desktop click-through

@@ -55,7 +55,6 @@ describe("server plugin", () => {
         "sync",
         "getStats",
         "getWorkspaces",
-        "getHarnesses",
         "getDashboardData",
         "getOutputData",
         "getPatternsData",
@@ -68,7 +67,6 @@ describe("server plugin", () => {
         "getInsights",
         "getFlowState",
         "getWorkflowOptimization",
-        "getHarnessComparison",
         "getSessions",
         "getSessionDetail",
         "getRules",
@@ -105,9 +103,8 @@ describe("server plugin", () => {
       totalRequests: 1,
     });
     await expect(handlers.getWorkspaces({})).resolves.toEqual([
-      { id: "alpha", name: "alpha", recent: true, harnesses: ["OpenCode"] },
+      { id: "alpha", name: "alpha", recent: true },
     ]);
-    await expect(handlers.getHarnesses({})).resolves.toEqual(["OpenCode"]);
     await expect(handlers.getCapabilities({})).resolves.toEqual({
       host: "opencode",
       llm: false,
@@ -205,14 +202,13 @@ describe("server plugin", () => {
 
     expect(namespace).toEqual({ name: "coach", description: expect.any(String) });
     expect(tools.map((t) => t.name)).toContain("summary");
-    expect(tools).toHaveLength(13);
+    expect(tools).toHaveLength(12);
     expect(agentUpdates).toEqual(["coach"]);
     expect(agentInfo.mode).toBe("primary");
     expect(agentInfo.system).toContain("coach_summary");
     expect(commands.map((c) => c.name)).toEqual([
       "coach-summary",
       "coach-improve",
-      "coach-compare",
       "coach-flow",
     ]);
     await expect(handlers.getCapabilities()).resolves.toEqual({ host: "opencode", llm: true });

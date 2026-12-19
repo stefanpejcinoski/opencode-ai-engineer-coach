@@ -62,10 +62,7 @@ function readyView(state: DashboardState, onSync: () => void): UiNode {
       }),
     ]),
     ui.table({
-      columns: [
-        { key: "name", title: "Workspace", width: "full" },
-        { key: "harnesses", title: "Harnesses" },
-      ],
+      columns: [{ key: "name", title: "Workspace", width: "full" }],
       rows,
       rowKey: "id",
       grow: 1,
@@ -94,7 +91,6 @@ export function renderDashboard(view: View, state: DashboardState, onSync: () =>
     state.error ?? null,
     state.stats ?? null,
     state.workspaces ?? null,
-    state.harnesses ?? null,
   ]);
 
   const dashboard =

@@ -5,8 +5,6 @@ import type {
   ConfigHealthData,
   ContextHealthData,
   ContextManagementData,
-  ContextProvisionScore,
-  HarnessPromptCache,
   PromptCacheData,
   TokenTypesData,
   TokenTypesSource,
@@ -52,13 +50,12 @@ function compositionSummary(entry: CompositionEntry | undefined): string {
 function qualityTab(ctx: PageContext, d: Partial<ContextHealthData>): (UiNode | null)[] {
   const config: ConfigHealthData = d.configHealth ?? {};
   const workspaces = asArray<WorkspaceConfigHealth>(config.workspaces).filter((w) => w && typeof w === "object");
-  const provisionEntries = Object.entries(config.contextProvisionByHarness ?? {}) as [string, ContextProvisionScore][];
   const signals = asArray<{ id?: string; label?: string; present?: boolean; weight?: number; detail?: string }>(
     config.agenticReadiness?.signals,
   );
   const withInstructions = workspaces.filter((w) => w.hasInstructions === true).length;
 
-  if (!d.configHealth || (workspaces.length === 0 && provisionEntries.length === 0 && signals.length === 0)) {
+  if (!d.configHealth || (workspaces.length === 0 && signals.length === 0)) {
     return [emptyState("Context quality data is not reported for this filter.")];
   }
 
@@ -73,7 +70,6 @@ function qualityTab(ctx: PageContext, d: Partial<ContextHealthData>): (UiNode | 
     return {
       id: `${w.workspaceId ?? w.workspaceName ?? "ws"}-${i}`,
       name: w.workspaceName || w.workspaceId || "—",
-      harness: w.harness || "—",
       activity: `${asFiniteNumber(w.requestCount)} req / ${asFiniteNumber(w.sessionCount)} sess`,
       disclosure: `${Math.round(asFiniteNumber(w.progressiveDisclosureScore))}/100`,
       quality: `${Math.round(asFiniteNumber(w.instructionQualityScore))}/100`,
@@ -82,23 +78,6 @@ function qualityTab(ctx: PageContext, d: Partial<ContextHealthData>): (UiNode | 
       badges: badges.join(", ") || "No context files",
       stale: w.staleContext ? `Stale${w.staleDays != null ? ` (${w.staleDays}d)` : ""}` : "Fresh",
       suggestions: (w.suggestions ?? []).slice(0, 3).join("; ") || "—",
-    };
-  });
-
-  const provisionRows = provisionEntries.map(([harness, p]) => {
-    const req = asFiniteNumber(p.totalRequests);
-    const pctOf = (n: number | undefined) => (req > 0 ? `${asFiniteNumber(n)} (${Math.round((asFiniteNumber(n) / req) * 100)}%)` : "0");
-    return {
-      id: harness,
-      harness: p.harness || harness,
-      requests: formatNum(req),
-      fileRefs: pctOf(p.withFileRefs),
-      instructions: pctOf(p.withCustomInstructions),
-      skills: pctOf(p.withSkills),
-      tools: pctOf(p.withTools),
-      avgContext: asFiniteNumber(p.avgContextItems).toFixed(1),
-      score: `${Math.round(asFiniteNumber(p.score))}/100`,
-      detail: `${asFiniteNumber(p.totalSessions)} sessions · avg prompt ${asFiniteNumber(p.avgPromptLength)} chars · cancel ${asFiniteNumber(p.cancelRate)}%`,
     };
   });
 
@@ -127,28 +106,10 @@ function qualityTab(ctx: PageContext, d: Partial<ContextHealthData>): (UiNode | 
             ),
           )),
     ]),
-    section("Context Provision by Harness", [
-      dataTable(
-        [
-          { key: "harness", title: "Harness", width: 150 },
-          { key: "requests", title: "Requests", width: 80, align: "end" },
-          { key: "fileRefs", title: "File refs", width: 95 },
-          { key: "instructions", title: "Instructions", width: 100 },
-          { key: "skills", title: "Skills", width: 85 },
-          { key: "tools", title: "Tools", width: 85 },
-          { key: "avgContext", title: "Avg ctx", width: 70, align: "end" },
-          { key: "score", title: "Score", width: 80, align: "end" },
-          { key: "detail", title: "Details", width: "full" },
-        ],
-        provisionRows,
-        "No harness provision data in this range.",
-      ),
-    ]),
     section("Workspace Context Map", [
       dataTable(
         [
           { key: "name", title: "Workspace", width: 180 },
-          { key: "harness", title: "Harness", width: 120 },
           { key: "activity", title: "Activity", width: 110 },
           { key: "disclosure", title: "Disclosure", width: 85, align: "end" },
           { key: "quality", title: "Quality", width: 80, align: "end" },
@@ -191,19 +152,10 @@ function managementTab(d: Partial<ContextHealthData>): (UiNode | null)[] {
   const compSources = asArray<{
     source?: string;
     label?: string;
-    harnesses?: string[];
     breakdown?: { slices?: { category?: string; pct?: number; tokens?: number | null }[]; weighting?: string; avgPromptTokens?: number | null };
     toolHeavyPct?: number | null;
     avgToolDefinitionTokens?: number | null;
   }>(composition?.sources);
-  const compHarnesses = asArray<{
-    harness?: string;
-    source?: string | null;
-    breakdown?: { slices?: { category?: string; pct?: number; tokens?: number | null }[] } | null;
-    totalRequests?: number;
-    requestsWithData?: number;
-    toolHeavyPct?: number | null;
-  }>(composition?.harnesses);
   const antiPatterns = antiPatternRows(cm.antiPatterns);
   const hasCm =
     cm.overallScore != null ||
@@ -219,7 +171,6 @@ function managementTab(d: Partial<ContextHealthData>): (UiNode | null)[] {
   const workspaceRows = workspaces.map((w, i) => ({
     id: `${w.workspaceId ?? w.workspaceName ?? "ws"}-${i}`,
     workspace: w.workspaceName || w.workspaceId || "—",
-    harness: w.harness || "—",
     sessions: asFiniteNumber(w.sessionCount),
     tokensReq: asFiniteNumber(w.requestsWithTokens),
     avgTokens: formatNum(w.avgPromptTokens),
@@ -234,20 +185,10 @@ function managementTab(d: Partial<ContextHealthData>): (UiNode | null)[] {
   const sourceRows = compSources.map((src, i) => ({
     id: `comp-${src.source ?? i}`,
     label: src.label || src.source || "Source",
-    harnesses: (src.harnesses ?? []).join(", ") || "—",
     weighting: src.breakdown?.weighting || "—",
     avgPrompt: src.breakdown?.avgPromptTokens != null ? formatNum(src.breakdown.avgPromptTokens) : "—",
     toolHeavy: src.toolHeavyPct != null ? pctText(src.toolHeavyPct) : "Not reported",
     composition: compositionSummary(src),
-  }));
-
-  const harnessCompRows = compHarnesses.map((h, i) => ({
-    id: `comp-h-${h.harness ?? i}-${i}`,
-    harness: h.harness || "—",
-    source: h.source || "Not reported",
-    requests: `${asFiniteNumber(h.requestsWithData)} / ${asFiniteNumber(h.totalRequests)}`,
-    toolHeavy: h.toolHeavyPct != null ? pctText(h.toolHeavyPct) : "Not reported",
-    composition: h.breakdown ? compositionSummary({ breakdown: h.breakdown }) : "No composition recorded in this range",
   }));
 
   const trendRows = trend.map((t, i) => ({
@@ -272,7 +213,7 @@ function managementTab(d: Partial<ContextHealthData>): (UiNode | null)[] {
       : null,
     cm.tips && cm.tips.length > 0 ? section("Insights", [bulletList(cm.tips)]) : null,
     section("Context Composition", [
-      compSources.length === 0 && compHarnesses.length === 0
+      compSources.length === 0
         ? ui.text("Context composition is not reported for this filter.", { size: 12, color: "text-weak" })
         : ui.col({ gap: 8 }, [
             ui.text(
@@ -282,7 +223,6 @@ function managementTab(d: Partial<ContextHealthData>): (UiNode | null)[] {
             dataTable(
               [
                 { key: "label", title: "Source", width: 150 },
-                { key: "harnesses", title: "Harnesses", width: 160 },
                 { key: "weighting", title: "Weighting", width: 90 },
                 { key: "avgPrompt", title: "Avg prompt tokens", width: 120, align: "end" },
                 { key: "toolHeavy", title: "Tool-heavy", width: 100 },
@@ -291,24 +231,12 @@ function managementTab(d: Partial<ContextHealthData>): (UiNode | null)[] {
               sourceRows,
               "No composition source data.",
             ),
-            dataTable(
-              [
-                { key: "harness", title: "Harness", width: 150 },
-                { key: "source", title: "Source", width: 110 },
-                { key: "requests", title: "With data / requests", width: 130, align: "end" },
-                { key: "toolHeavy", title: "Tool-heavy", width: 100 },
-                { key: "composition", title: "Composition", width: "full" },
-              ],
-              harnessCompRows,
-              "No per-harness composition rows.",
-            ),
           ]),
     ]),
     section("Per-Workspace Context Health", [
       dataTable(
         [
           { key: "workspace", title: "Workspace", width: 170 },
-          { key: "harness", title: "Harness", width: 110 },
           { key: "sessions", title: "Sessions", width: 75, align: "end" },
           { key: "tokensReq", title: "Token reqs", width: 85, align: "end" },
           { key: "avgTokens", title: "Avg tokens", width: 90, align: "end" },
@@ -355,7 +283,6 @@ function managementTab(d: Partial<ContextHealthData>): (UiNode | null)[] {
 
 function cacheTab(d: Partial<ContextHealthData>): (UiNode | null)[] {
   const pc: PromptCacheData = d.promptCache ?? {};
-  const harnesses = asArray<HarnessPromptCache>(pc.harnesses).filter((h) => h && typeof h === "object");
   const models = asArray<NonNullable<PromptCacheData["models"]>[number]>(pc.models);
   const workspaces = asArray<NonNullable<PromptCacheData["workspaces"]>[number]>(pc.workspaces);
   const sessions = asArray<NonNullable<PromptCacheData["topSessions"]>[number]>(pc.topSessions);
@@ -363,28 +290,9 @@ function cacheTab(d: Partial<ContextHealthData>): (UiNode | null)[] {
   const causes = asArray<NonNullable<NonNullable<PromptCacheData["attribution"]>["causes"]>[number]>(attribution?.causes);
   const origins = asArray<NonNullable<NonNullable<PromptCacheData["attribution"]>["origins"]>[number]>(attribution?.origins);
 
-  if (!d.promptCache || (harnesses.length === 0 && models.length === 0 && !attribution)) {
+  if (!d.promptCache || (models.length === 0 && workspaces.length === 0 && sessions.length === 0 && !attribution)) {
     return [emptyState("Prompt cache data is not reported for this filter.")];
   }
-
-  const harnessRows = harnesses.map((h, i) => {
-    const all = h.all;
-    return {
-      id: `pc-h-${h.harness ?? i}-${i}`,
-      harness: h.harness || "—",
-      reporting: h.reporting || "—",
-      hit: pctText(all?.hitPct),
-      write: pctText(all?.writePct),
-      calls: all?.calls != null ? formatNum(all.calls) : "—",
-      breaks: h.breaks != null ? formatNum(h.breaks) : "—",
-      breaksPer100: h.breaksPer100 != null ? String(h.breaksPer100) : "—",
-      coverage: `${formatNum(h.requestsWithData)} / ${formatNum(h.totalRequests)}`,
-      sessions: `${formatNum(h.sessionsWithData)} / ${formatNum(h.sessions)}`,
-      saved: h.cost?.savedPct != null ? pctText(h.cost.savedPct) : "—",
-      missCost: h.cost?.missCostPct != null ? pctText(h.cost.missCostPct) : "—",
-      tokens: all ? `in ${formatNum(all.input)} · read ${formatNum(all.cacheRead)} · write ${formatNum(all.cacheWrite)}` : "Not reported",
-    };
-  });
 
   const causeRows = causes.map((c, i) => ({
     id: `cause-${c.key ?? i}-${i}`,
@@ -404,7 +312,6 @@ function cacheTab(d: Partial<ContextHealthData>): (UiNode | null)[] {
   const modelRows = models.map((m, i) => ({
     id: `pc-model-${m.model ?? i}-${i}`,
     model: m.model || "—",
-    harness: m.harness || "—",
     calls: formatNum(m.calls),
     hit: pctText(m.hitPct),
     write: pctText(m.writePct),
@@ -414,7 +321,6 @@ function cacheTab(d: Partial<ContextHealthData>): (UiNode | null)[] {
   const workspaceRows = workspaces.map((w, i) => ({
     id: `pc-ws-${w.workspaceName ?? i}-${i}`,
     workspace: w.workspaceName || "—",
-    harness: w.harness || "—",
     sessions: asFiniteNumber(w.sessions),
     calls: formatNum(w.calls),
     hit: pctText(w.hitPct),
@@ -427,7 +333,6 @@ function cacheTab(d: Partial<ContextHealthData>): (UiNode | null)[] {
     id: `pc-session-${s.sessionId ?? i}-${i}`,
     date: s.date || "—",
     workspace: s.workspaceName || "—",
-    harness: s.harness || "—",
     calls: s.calls != null && s.calls > 0 ? formatNum(s.calls) : "session totals",
     hit: pctText(s.hitPct),
     breaks: s.breaks != null ? formatNum(s.breaks) : "—",
@@ -437,31 +342,11 @@ function cacheTab(d: Partial<ContextHealthData>): (UiNode | null)[] {
   }));
 
   return [
-    section("Cache Hit Ratios by Harness", [
-      dataTable(
-        [
-          { key: "harness", title: "Harness", width: 140 },
-          { key: "reporting", title: "Reporting", width: 90 },
-          { key: "hit", title: "Hit ratio", width: 80, align: "end" },
-          { key: "write", title: "Written", width: 80, align: "end" },
-          { key: "calls", title: "Calls", width: 70, align: "end" },
-          { key: "breaks", title: "Breaks", width: 70, align: "end" },
-          { key: "breaksPer100", title: "Breaks/100", width: 80, align: "end" },
-          { key: "coverage", title: "With data / requests", width: 130, align: "end" },
-          { key: "sessions", title: "Sessions", width: 90, align: "end" },
-          { key: "saved", title: "Cost saved", width: 85, align: "end" },
-          { key: "missCost", title: "Miss cost", width: 85, align: "end" },
-          { key: "tokens", title: "Tokens", width: "full" },
-        ],
-        harnessRows,
-        "No harness cache rows.",
-      ),
-    ]),
     section("Why the Cache Broke", [
       attribution
         ? ui.col({ gap: 8 }, [
             ui.text(
-              `${attribution.label || "Attribution"} · ${formatNum(attribution.mainCalls)} main calls · ${formatNum(attribution.breaks)} break(s) · ${attribution.breaksPer100 ?? 0} per 100 calls · ${formatNum(attribution.rebuiltTokens)} rebuilt tokens`,
+              `${formatNum(attribution.mainCalls)} main calls · ${formatNum(attribution.breaks)} break(s) · ${attribution.breaksPer100 ?? 0} per 100 calls · ${formatNum(attribution.rebuiltTokens)} rebuilt tokens`,
               { size: 12, color: "text-weak" },
             ),
             dataTable(
@@ -493,7 +378,7 @@ function cacheTab(d: Partial<ContextHealthData>): (UiNode | null)[] {
         : ui.text("Cache break attribution is not reported for this filter.", { size: 12, color: "text-weak" }),
       pc.returnsWithoutCacheData
         ? notice(
-            `${pc.returnsWithoutCacheData.label || "Harness"}: ${formatNum(pc.returnsWithoutCacheData.returns)} return(s), ${formatNum(pc.returnsWithoutCacheData.expiredReturns)} after expiry — no cache tokens logged in range, so only returns are shown.`,
+            `No cache tokens were logged for ${formatNum(pc.returnsWithoutCacheData.returns)} return(s) in this range (${formatNum(pc.returnsWithoutCacheData.expiredReturns)} after expiry), so only returns are shown.`,
             "info",
           )
         : null,
@@ -502,7 +387,6 @@ function cacheTab(d: Partial<ContextHealthData>): (UiNode | null)[] {
       dataTable(
         [
           { key: "model", title: "Model", width: 180, mono: true },
-          { key: "harness", title: "Harness", width: 130 },
           { key: "calls", title: "Calls", width: 80, align: "end" },
           { key: "hit", title: "Hit ratio", width: 85, align: "end" },
           { key: "write", title: "Written", width: 85, align: "end" },
@@ -517,7 +401,6 @@ function cacheTab(d: Partial<ContextHealthData>): (UiNode | null)[] {
       dataTable(
         [
           { key: "workspace", title: "Workspace", width: 170 },
-          { key: "harness", title: "Harness", width: 120 },
           { key: "sessions", title: "Sessions", width: 75, align: "end" },
           { key: "calls", title: "Calls", width: 75, align: "end" },
           { key: "hit", title: "Hit ratio", width: 80, align: "end" },
@@ -535,7 +418,6 @@ function cacheTab(d: Partial<ContextHealthData>): (UiNode | null)[] {
         [
           { key: "date", title: "Date", width: 100 },
           { key: "workspace", title: "Workspace", width: 170 },
-          { key: "harness", title: "Harness", width: 110 },
           { key: "calls", title: "Calls", width: 100, align: "end" },
           { key: "hit", title: "Hit ratio", width: 80, align: "end" },
           { key: "breaks", title: "Breaks", width: 70, align: "end" },
@@ -554,11 +436,7 @@ function cacheTab(d: Partial<ContextHealthData>): (UiNode | null)[] {
 function tokenTypesTab(d: Partial<ContextHealthData>): (UiNode | null)[] {
   const tt: TokenTypesData = d.tokenTypes ?? {};
   const sources = asArray<TokenTypesSource>(tt.sources).filter((s) => s && typeof s === "object");
-  const harnesses = asArray<{ harness?: string; source?: string | null; requests?: number; reports?: Record<string, string> }>(
-    tt.harnesses,
-  );
-
-  if (!d.tokenTypes || (sources.length === 0 && harnesses.length === 0)) {
+  if (!d.tokenTypes || sources.length === 0) {
     return [emptyState("Token types are not reported for this filter.")];
   }
 
@@ -676,43 +554,11 @@ function tokenTypesTab(d: Partial<ContextHealthData>): (UiNode | null)[] {
     ]);
   });
 
-  const availabilityRows = harnesses.map((h, i) => {
-    const cell = (key: string) => {
-      const value = h.reports?.[key];
-      if (value === "reported") return "✓ Reported";
-      if (value === "not-comparable") return "≈ Not comparable";
-      return "— Not reported";
-    };
-    return {
-      id: `tt-h-${h.harness ?? i}-${i}`,
-      harness: `${h.harness || "—"} (${formatNum(h.requests)} req)`,
-      reasoning: cell("reasoning"),
-      compaction: cell("compaction"),
-      subagents: cell("subagents"),
-      truncation: cell("truncation"),
-      latency: cell("latency"),
-    };
-  });
-
   return [
     tt.tips && tt.tips.length > 0 ? section("Token Types Tips", [bulletList(tt.tips)]) : null,
     ...(sourceSections.length > 0
       ? sourceSections
       : [ui.text("No source token-type breakdown reported.", { size: 12, color: "text-weak" })]),
-    section("What Each Harness Reports", [
-      dataTable(
-        [
-          { key: "harness", title: "Harness", width: "full" },
-          { key: "reasoning", title: "Reasoning", width: 120 },
-          { key: "compaction", title: "Compaction", width: 120 },
-          { key: "subagents", title: "Sub-agents", width: 120 },
-          { key: "truncation", title: "Truncated calls", width: 130 },
-          { key: "latency", title: "Latency", width: 120 },
-        ],
-        availabilityRows,
-        "No harness availability data.",
-      ),
-    ]),
   ];
 }
 

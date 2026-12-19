@@ -39,12 +39,11 @@ export function createDashboardController(options: DashboardControllerOptions): 
     options.spawn(async () => {
       try {
         await rpc<{ sessions: number }>("sync", {});
-        const [stats, workspaces, harnesses] = await Promise.all([
+        const [stats, workspaces] = await Promise.all([
           rpc<DashboardStats>("getStats", {}),
           rpc<DashboardWorkspace[]>("getWorkspaces", {}),
-          rpc<string[]>("getHarnesses", {}),
         ]);
-        state = dashboardReducer(state, { type: "loaded", stats, workspaces, harnesses });
+        state = dashboardReducer(state, { type: "loaded", stats, workspaces });
       } catch (error) {
         state = dashboardReducer(state, {
           type: "failed",

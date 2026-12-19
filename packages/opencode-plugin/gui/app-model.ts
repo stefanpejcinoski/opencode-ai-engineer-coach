@@ -20,7 +20,6 @@ export type PageId =
 export interface FilterState {
   range: RangeKey;
   workspaceId?: string;
-  harness?: string;
 }
 
 /** Flat wire filter: undefined/empty values are never sent. */
@@ -28,13 +27,11 @@ export interface WireFilter {
   fromDate?: string;
   toDate?: string;
   workspaceId?: string;
-  harness?: string;
 }
 
 export interface ShellState {
   status: "idle" | "loading" | "ready" | "error";
   workspaces: WorkspaceInfo[];
-  harnesses: string[];
   capabilities?: HostCapabilities;
   error?: string;
   refreshing?: boolean;
@@ -53,7 +50,7 @@ export interface CoachState {
   shell: ShellState;
   page: PageId;
   filter: FilterState;
-  /** Page reports cached by `page|range|workspace|harness`. */
+  /** Page reports cached by `page|range|workspace`. */
   pages: Record<string, PageState>;
 }
 
@@ -92,7 +89,7 @@ export function normalizeRange(value: unknown): RangeKey {
 
 export function initialCoachState(): CoachState {
   return {
-    shell: { status: "idle", workspaces: [], harnesses: [] },
+    shell: { status: "idle", workspaces: [] },
     page: "dashboard",
     filter: { range: "30d" },
     pages: {},
@@ -100,7 +97,7 @@ export function initialCoachState(): CoachState {
 }
 
 export function filterKey(filter: FilterState): string {
-  return `${filter.range}|${filter.workspaceId ?? ""}|${filter.harness ?? ""}`;
+  return `${filter.range}|${filter.workspaceId ?? ""}`;
 }
 
 export function pageCacheKey(page: PageId, filter: FilterState): string {
@@ -129,9 +126,4 @@ export function coachBusy(state: CoachState): boolean {
 export function llmAvailable(state: CoachState): boolean {
   // Match the host fallback: a failed capability probe keeps LLM features available.
   return state.shell.capabilities?.llm !== false;
-}
-
-export function filteredWorkspaces(workspaces: WorkspaceInfo[], harness: string | undefined): WorkspaceInfo[] {
-  if (!harness) return workspaces;
-  return workspaces.filter((w) => !w.harnesses || w.harnesses.length === 0 || w.harnesses.includes(harness));
 }

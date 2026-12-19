@@ -165,17 +165,10 @@ export function renderDashboardPage(ctx: PageContext): UiNode {
     ? Math.round(sum(groupScores.map((g) => asFiniteNumber(g.score))) / groupScores.length)
     : 0;
   const daily = d.dailyActivity;
-  const harness = d.harnessBreakdown;
   const workspaces = d.workspaceBreakdown;
   const workflows = workflowPreview(d.workflows);
   const recs = asArray<RecommendationResult>(d.recommendations);
 
-  const harnessRows = (harness?.labels ?? []).map((label, i) => ({
-    id: `harness-${i}`,
-    harness: label,
-    sessions: asFiniteNumber(harness?.sessions?.[i]),
-    requests: asFiniteNumber(harness?.requests?.[i]),
-  }));
   const workspaceRowsData = (workspaces?.labels ?? []).map((label, i) => ({
     id: `workspace-${i}`,
     workspace: label,
@@ -214,30 +207,16 @@ export function renderDashboardPage(ctx: PageContext): UiNode {
     section("Recommendations", [recommendationsView(recs)]),
     section("Daily Activity", [dailyActivityView(daily)]),
     section("Breakdowns", [
-      ui.row({ gap: 12, wrap: true, align: "start" }, [
-        ui.col({ gap: 6, grow: 1, minW: 240 }, [
-          ui.text("Requests by Harness", { size: 12, weight: "semibold", color: "text-strong" }),
-          dataTable(
-            [
-              { key: "harness", title: "Harness", width: "full" },
-              { key: "sessions", title: "Sessions", width: 80, align: "end" },
-              { key: "requests", title: "Requests", width: 80, align: "end" },
-            ],
-            harnessRows,
-            "No harness breakdown available.",
-          ),
-        ]),
-        ui.col({ gap: 6, grow: 1, minW: 240 }, [
-          ui.text("Top Workspaces by Requests", { size: 12, weight: "semibold", color: "text-strong" }),
-          dataTable(
-            [
-              { key: "workspace", title: "Workspace", width: "full" },
-              { key: "requests", title: "Requests", width: 90, align: "end" },
-            ],
-            workspaceRowsData,
-            "No workspace breakdown available.",
-          ),
-        ]),
+      ui.col({ gap: 6, minW: 240 }, [
+        ui.text("Top Workspaces by Requests", { size: 12, weight: "semibold", color: "text-strong" }),
+        dataTable(
+          [
+            { key: "workspace", title: "Workspace", width: "full" },
+            { key: "requests", title: "Requests", width: 90, align: "end" },
+          ],
+          workspaceRowsData,
+          "No workspace breakdown available.",
+        ),
       ]),
     ]),
     section(

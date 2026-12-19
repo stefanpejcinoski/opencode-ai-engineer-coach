@@ -76,9 +76,8 @@ function richResponses() {
     sync: { ok: true, json: { output: { sessions: 3 } } },
     getWorkspaces: {
       ok: true,
-      json: { output: [{ id: "repo", name: "repo", harnesses: ["OpenCode"] }] },
+      json: { output: [{ id: "repo", name: "repo" }] },
     },
-    getHarnesses: { ok: true, json: { output: ["OpenCode"] } },
     getCapabilities: { ok: true, json: { output: { host: "desktop", llm: false } } },
     compileNlRule: {
       ok: true,
@@ -144,7 +143,6 @@ function richResponses() {
             { checkId: "c1", name: "Add constraints", status: "needs-improvement", score: 55, finding: "Prompts are short", recommendation: "Describe success criteria" },
           ],
           dailyActivity: { labels: ["2026-12-17", "2026-12-18"], values: [3, 4], loc: [20, 30], sessions: [1, 2] },
-          harnessBreakdown: { labels: ["OpenCode"], sessions: [3], requests: [7] },
           workspaceBreakdown: { labels: ["repo"], values: [7] },
           workLifeBalance: { score: 80, maxStreak: 3, weekendRatio: 0.1 },
           workflows: {
@@ -164,7 +162,6 @@ function richResponses() {
               id: "s1",
               name: "Session one",
               repo: "repo",
-              harness: "OpenCode",
               model: "gpt-5",
               parent: -1,
               turns: [
@@ -176,7 +173,6 @@ function richResponses() {
               id: "s2",
               name: "Child session",
               repo: "repo",
-              harness: "OpenCode",
               model: "gpt-5",
               parent: 0,
               turns: [{ t: 1766000100000, d: 30000, k: "you" }],
@@ -230,8 +226,6 @@ function richResponses() {
             dailyTimeline: { labels: ["2026-12-17", "2026-12-18"], aiLoc: [50, 70], removedLoc: [5, 5], userLoc: [0, 0] },
             dailyByModel: { "gpt-5": [50, 70] },
             dailyRemovedByModel: { "gpt-5": [5, 5] },
-            dailyByHarness: { OpenCode: [50, 70] },
-            dailyRemovedByHarness: { OpenCode: [5, 5] },
           },
           consumption: {},
         },
@@ -374,7 +368,6 @@ function richResponses() {
         output: {
           fields: [
             { name: "messageLength", type: "number", scope: "request", description: "User message length", fillRate: 100 },
-            { name: "harness", type: "string", scope: "both", description: "Session harness", fillRate: 80 },
           ],
           requestCount: 7,
           sessionCount: 3,
@@ -704,7 +697,6 @@ describe("GUI pages with sparse payloads", () => {
     const methods = [
       "sync",
       "getWorkspaces",
-      "getHarnesses",
       "getCapabilities",
       "getDashboardData",
       "getTimelineData",
@@ -724,7 +716,6 @@ describe("GUI pages with sparse payloads", () => {
     ];
     for (const method of methods) sparse[method] = { ok: true, json: { output: {} } };
     sparse.getWorkspaces = { ok: true, json: { output: [] } };
-    sparse.getHarnesses = { ok: true, json: { output: [] } };
     sparse.getCapabilities = { ok: true, json: { output: { host: "desktop", llm: false } } };
     sparse.getRules = { ok: true, json: { output: [] } };
     sparse.getDataExplorerFields = { ok: true, json: { output: { fields: [], requestCount: 0, sessionCount: 0 } } };
@@ -979,7 +970,7 @@ describe("GUI populated pages", () => {
     tree = panel.render(view, {});
     expect(json(tree)).toContain("Overall Score");
     expect(json(tree)).toContain("Agentic Readiness");
-    expect(json(tree)).toContain("Context Provision by Harness");
+    expect(json(tree)).not.toContain("Harness");
     expect(json(tree)).toContain("AGENTS.md");
 
     const setContextTab = (value) => {
@@ -995,16 +986,17 @@ describe("GUI populated pages", () => {
 
     setContextTab("cache");
     tree = panel.render(view, {});
-    expect(json(tree)).toContain("Cache Hit Ratios by Harness");
+    expect(json(tree)).not.toContain("Harness");
+    expect(json(tree)).toContain("Why the Cache Broke");
     expect(json(tree)).toContain("ttl-user");
     expect(json(tree)).toContain("Keep sessions warm");
 
     setContextTab("token-types");
     tree = panel.render(view, {});
-    expect(json(tree)).toContain("What Each Harness Reports");
+    expect(json(tree)).not.toContain("Harness");
     expect(json(tree)).toContain("Copilot App and CLI");
     expect(json(tree)).toContain("Lower effort for routine edits");
-    expect(json(tree)).toContain("✓ Reported");
+    expect(json(tree)).not.toContain("✓ Reported");
 
     findButton(tree, "Level Up").args[0].onPress();
     await drain(h);

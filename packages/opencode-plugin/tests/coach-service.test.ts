@@ -70,7 +70,6 @@ describe("CoachService", () => {
       totalRequests: 0,
     });
     expect(empty.getWorkspaces()).toEqual([]);
-    expect(empty.getHarnesses()).toEqual([]);
     expect(empty.getAntiPatterns().patterns).toEqual([]);
 
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -81,7 +80,7 @@ describe("CoachService", () => {
     expect(mixed.getStats().totalSessions).toBe(1);
   });
 
-  it("syncs both fixture databases and exposes stats/workspaces/harnesses", () => {
+  it("syncs both fixture databases and exposes stats/workspaces", () => {
     const service = new CoachService({ sources: [legacyDb, v2Db] });
     expect(service.getStats()).toEqual({
       totalSessions: 0,
@@ -95,7 +94,6 @@ describe("CoachService", () => {
       totalRequests: 2,
     });
     expect(service.getWorkspaces().map((w) => w.name).sort()).toEqual(["alpha", "gamma"]);
-    expect(service.getHarnesses()).toEqual(["OpenCode"]);
     expect(service.initialize().protocolVersion).toBeGreaterThan(0);
     expect(service.getCapabilities()).toEqual({ host: "opencode", llm: false });
   });
@@ -116,7 +114,6 @@ describe("CoachService", () => {
     expect(Object.keys(dashboard).sort()).toEqual([
       "antiPatterns",
       "dailyActivity",
-      "harnessBreakdown",
       "recommendations",
       "stats",
       "workLifeBalance",
@@ -125,7 +122,6 @@ describe("CoachService", () => {
     ]);
     expect(dashboard.stats).toEqual(service.getStats());
     expect(dashboard.dailyActivity.values.reduce((a, b) => a + b, 0)).toBe(2);
-    expect(dashboard.harnessBreakdown.labels).toEqual(["OpenCode"]);
     expect(dashboard.recommendations.length).toBeGreaterThan(0);
 
     const output = service.getOutputData();
@@ -171,17 +167,16 @@ describe("CoachService", () => {
       service.getInsights(),
       service.getFlowState(),
       service.getWorkflowOptimization(),
-      service.getHarnessComparison(),
       service.getRecommendations(),
       { ...health, ...patterns, ...output, ...dashboard, ...levelUp },
     ];
     expect(() => JSON.stringify(other)).not.toThrow();
   });
 
-  it("validates and applies date/workspace/harness filters", () => {
+  it("validates and applies date/workspace filters and ignores harness", () => {
     const service = fixtureService();
     expect(service.getStats({ workspaceId: "alpha" })).toMatchObject({ totalSessions: 1 });
-    expect(service.getStats({ harness: "Missing" }).totalSessions).toBe(0);
+    expect(service.getStats({ harness: "Missing" }).totalSessions).toBe(2);
     expect(service.getStats({ fromDate: "2026-01-01", toDate: "2026-01-01" }).totalSessions).toBe(2);
     expect(
       service.getStats({ filter: { workspaceId: "gamma" } } as unknown as Parameters<
@@ -195,7 +190,6 @@ describe("CoachService", () => {
     });
     expect(validateDateFilter({ fromDate: undefined, toDate: "2026-01-01", harness: "OpenCode" })).toEqual({
       toDate: "2026-01-01",
-      harness: "OpenCode",
     });
     expect(validateDateFilter({ fromDate: "2026-01-01", workspace: "alpha" })).toEqual({
       fromDate: "2026-01-01",
@@ -204,11 +198,10 @@ describe("CoachService", () => {
     expect(() => validateDateFilter({ filter: { fromDate: "2026-02-30" } })).toThrow(/fromDate/);
     expect(() => validateDateFilter({ toDate: "2025-02-29" })).toThrow(/toDate/);
     expect(() => validateDateFilter({ fromDate: "2026-1-1" })).toThrow(/fromDate/);
-    expect(() => validateDateFilter({ harness: 42 })).toThrow(/harness/);
+    expect(validateDateFilter({ harness: 42 })).toBeUndefined();
     expect(() => validateDateFilter({ filter: "nope" })).toThrow(/filter/);
 
     expect(validateCuriosityFilter({ filter: { harness: "OpenCode", language: "ts" } })).toEqual({
-      harness: "OpenCode",
       language: "ts",
     });
     expect(() => validateCuriosityFilter({ language: 1 })).toThrow(/language/);
@@ -276,7 +269,7 @@ describe("CoachService", () => {
     expect(result.description).toContain("2");
     expect(result.examples.length).toBeGreaterThan(0);
 
-    const filtered = service.testRule(inlineRule, { harness: "OpenCode" });
+    const filtered = service.testRule(inlineRule, { workspaceId: "alpha" });
     expect(filtered.triggered).toBe(true);
 
     const bad = service.testRule("not a rule");
@@ -313,7 +306,7 @@ describe("CoachService", () => {
 
   it("exposes DSL catalogs, metrics, and evaluates expressions", () => {
     const service = fixtureService();
-    expect(service.getFieldSchema()).toEqual(FIELD_SCHEMA);
+    expect(service.getFieldSchema()).toEqual(FIELD_SCHEMA.filter((f) => f.name !== "harness"));
     expect(service.getFunctionCatalog()).toEqual(FUNCTION_CATALOG);
     expect(service.getMetricPrimitives()).toEqual(METRIC_PRIMITIVES);
     const metrics = service.getMetricList();
@@ -346,9 +339,8 @@ describe("CoachService", () => {
     const fields = service.getDataExplorerFields();
     expect(fields.requestCount).toBe(2);
     expect(fields.sessionCount).toBe(2);
-    expect(fields.fields.length).toBe(FIELD_SCHEMA.length);
-    const harnessField = fields.fields.find((f) => f.name === "harness");
-    expect(harnessField).toMatchObject({ nonEmpty: 2, total: 2, fillRate: 100 });
+    expect(fields.fields.length).toBe(FIELD_SCHEMA.length - 1);
+    expect(fields.fields.find((f) => f.name === "harness")).toBeUndefined();
 
     const numeric = service.getDataExplorer("messageLength");
     expect(numeric).toHaveProperty("field");
@@ -363,6 +355,7 @@ describe("CoachService", () => {
 
     expect(service.getDataExplorer("")).toEqual({ error: "No field specified" });
     expect(service.getDataExplorer("notAField")).toEqual({ error: "Unknown field: notAField" });
+    expect(service.getDataExplorer("harness")).toEqual({ error: "Unknown field: harness" });
   });
 
   it("exposes the analyzer only after sync and builds summary export payloads", () => {

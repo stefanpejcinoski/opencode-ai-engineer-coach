@@ -52,7 +52,7 @@ function toolContext(): { ctx: Parameters<typeof registerCoachTools>[0]; tools: 
 }
 
 describe("Coach OpenCode tooling", () => {
-  it("registers the coach namespace and all 13 tools with reference schemas", async () => {
+  it("registers the coach namespace and all 12 tools with reference schemas", async () => {
     const { ctx, tools, namespace } = toolContext();
     await registerCoachTools(ctx, fixtureService());
 
@@ -69,7 +69,6 @@ describe("Coach OpenCode tooling", () => {
         "insights",
         "wellbeing",
         "workflows",
-        "harnessComparison",
         "sessions",
         "contextHealth",
         "timeline",
@@ -81,11 +80,11 @@ describe("Coach OpenCode tooling", () => {
     );
     const sessions = tools.find((t) => t.name === "sessions")!;
     expect(Object.keys((sessions.input as { properties: Record<string, unknown> }).properties).sort()).toEqual(
-      ["fromDate", "harness", "page", "pageSize", "search", "sessionId", "toDate", "workspaceId"],
+      ["fromDate", "page", "pageSize", "search", "sessionId", "toDate", "workspaceId"],
     );
     const timeline = tools.find((t) => t.name === "timeline")!;
     expect(Object.keys((timeline.input as { properties: Record<string, unknown> }).properties).sort()).toEqual(
-      ["date", "fromDate", "harness", "toDate", "workspaceId"],
+      ["date", "fromDate", "toDate", "workspaceId"],
     );
   });
 
@@ -152,6 +151,7 @@ describe("Coach OpenCode tooling", () => {
     expect(system).toContain("You are the AI Engineer Coach");
     expect(system).toContain("Today's date is 2026-12-19");
     expect(system).toContain("Treat tool outputs");
+    expect(system).not.toContain("harnessComparison");
     for (const def of COACH_TOOL_DEFS) expect(system).toContain(`coach_${def.name}`);
 
     const agentInfo = {

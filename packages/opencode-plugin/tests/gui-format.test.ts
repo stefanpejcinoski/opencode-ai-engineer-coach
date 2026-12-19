@@ -111,8 +111,8 @@ describe("duration and language helpers", () => {
 describe("filter helpers", () => {
   it("omits empty values and computes fromDate for ranges", () => {
     expect(buildWireFilter({ range: "all" }, NOW)).toEqual({});
-    const filter = buildWireFilter({ range: "7d", workspaceId: "", harness: "OpenCode" }, NOW);
-    expect(filter).toEqual({ fromDate: rangeFromDate("7d", NOW), harness: "OpenCode" });
+    const filter = buildWireFilter({ range: "7d", workspaceId: "" }, NOW);
+    expect(filter).toEqual({ fromDate: rangeFromDate("7d", NOW) });
     expect(rangeFromDate("7d", NOW)).toBe(localDateString(NOW - 6 * 86_400_000));
     expect(filteredInput({ range: "30d", workspaceId: "ws-1" }, NOW)).toEqual({
       filter: { fromDate: rangeFromDate("30d", NOW), workspaceId: "ws-1" },
@@ -124,8 +124,9 @@ describe("filter helpers", () => {
     expect(workspaceLabel(workspaces, undefined)).toBe("All workspaces");
     expect(workspaceLabel(workspaces, "ws-1")).toBe("Coach");
     expect(workspaceLabel(workspaces, "missing")).toBe("missing");
-    const summary = filterSummary({ range: "30d", workspaceId: "ws-1", harness: "OpenCode" }, workspaces, NOW);
-    expect(summary).toContain("Last 30 days · Coach · OpenCode");
+    const summary = filterSummary({ range: "30d", workspaceId: "ws-1" }, workspaces, NOW);
+    expect(summary).toContain("Last 30 days · Coach");
+    expect(summary).not.toContain("Harness");
     expect(summary).toContain("from ");
   });
 });
@@ -133,7 +134,7 @@ describe("filter helpers", () => {
 describe("app-model state helpers", () => {
   it("keys page cache by page+filter and reports busy/current states", () => {
     const state = initialCoachState();
-    expect(pageCacheKey("dashboard", { range: "30d" })).toBe("dashboard|30d||");
+    expect(pageCacheKey("dashboard", { range: "30d" })).toBe("dashboard|30d|");
     expect(currentPageState(state)).toEqual({ status: "idle" });
     expect(coachBusy(state)).toBe(false);
 

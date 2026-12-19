@@ -59,6 +59,20 @@ function isNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
+const VISIBLE_FIELD_SCHEMA = FIELD_SCHEMA.filter((field) => field.name !== "harness");
+
+function withoutDailyHarness<T extends { byHarness?: unknown }>(daily: T): Omit<T, "byHarness"> {
+  const { byHarness: _byHarness, ...rest } = daily;
+  return rest;
+}
+
+function withoutProductionHarness<
+  T extends { dailyByHarness?: unknown; dailyRemovedByHarness?: unknown },
+>(production: T): Omit<T, "dailyByHarness" | "dailyRemovedByHarness"> {
+  const { dailyByHarness: _byHarness, dailyRemovedByHarness: _removedByHarness, ...rest } = production;
+  return rest;
+}
+
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function isValidCalendarDate(value: string): boolean {
@@ -94,10 +108,6 @@ export function validateDateFilter(input: unknown): DateFilter | undefined {
   if (workspace !== undefined) {
     if (!isString(workspace)) throw new Error("Invalid workspaceId: expected a string");
     if (workspace.length > 0) filter.workspaceId = workspace;
-  }
-  if (raw.harness !== undefined) {
-    if (!isString(raw.harness)) throw new Error("Invalid harness: expected a string");
-    if (raw.harness.length > 0) filter.harness = raw.harness;
   }
   return Object.keys(filter).length > 0 ? filter : undefined;
 }
@@ -249,11 +259,7 @@ export class CoachService {
   }
 
   getDailyActivity(filter?: DateFilter) {
-    return this.analyzer.getDailyActivity(validateDateFilter(filter));
-  }
-
-  getHarnessBreakdown(filter?: DateFilter) {
-    return this.analyzer.getHarnessBreakdown(validateDateFilter(filter));
+    return withoutDailyHarness(this.analyzer.getDailyActivity(validateDateFilter(filter)));
   }
 
   getWorkspaceBreakdown(filter?: DateFilter) {
@@ -261,7 +267,7 @@ export class CoachService {
   }
 
   getCodeProduction(filter?: DateFilter) {
-    return this.analyzer.getCodeProduction(validateDateFilter(filter));
+    return withoutProductionHarness(this.analyzer.getCodeProduction(validateDateFilter(filter)));
   }
 
   getConsumption(filter?: DateFilter) {
@@ -309,11 +315,11 @@ export class CoachService {
   }
 
   getWorkspaces() {
-    return this.analyzer.getWorkspaces();
-  }
-
-  getHarnesses() {
-    return this.analyzer.getHarnesses();
+    return this.analyzer.getWorkspaces().map(({ id, name, recent }) => ({
+      id,
+      name,
+      ...(recent === undefined ? {} : { recent }),
+    }));
   }
 
   getDashboardData(filter?: DateFilter) {
@@ -323,8 +329,7 @@ export class CoachService {
       stats: a.getStats(f),
       antiPatterns: a.getAntiPatterns(f),
       recommendations: a.getRecommendations(f),
-      dailyActivity: a.getDailyActivity(f),
-      harnessBreakdown: a.getHarnessBreakdown(f),
+      dailyActivity: withoutDailyHarness(a.getDailyActivity(f)),
       workspaceBreakdown: a.getWorkspaceBreakdown(f),
       workLifeBalance: a.getWorkLifeBalance(f),
       workflows: a.getWorkflowOptimization(f),
@@ -334,7 +339,7 @@ export class CoachService {
   getOutputData(filter?: DateFilter) {
     const f = validateDateFilter(filter);
     return {
-      codeProduction: this.analyzer.getCodeProduction(f),
+      codeProduction: withoutProductionHarness(this.analyzer.getCodeProduction(f)),
       consumption: this.analyzer.getConsumption(f),
     };
   }
@@ -393,10 +398,6 @@ export class CoachService {
 
   getWorkflowOptimization(filter?: DateFilter) {
     return this.analyzer.getWorkflowOptimization(validateDateFilter(filter));
-  }
-
-  getHarnessComparison(filter?: DateFilter) {
-    return this.analyzer.getHarnessComparison(validateDateFilter(filter));
   }
 
   getSessions(page: number, pageSize: number, filter?: DateFilter, search?: string) {
@@ -586,7 +587,7 @@ export class CoachService {
   }
 
   getFieldSchema() {
-    return FIELD_SCHEMA;
+    return VISIBLE_FIELD_SCHEMA;
   }
 
   getFunctionCatalog() {
@@ -615,7 +616,7 @@ export class CoachService {
     const sessions = this.analyzer.filterSessions(f);
     const requestRows = pickRows("requests", reqs, sessions, this.analyzer.getRequestSessionMap());
 
-    const fields = FIELD_SCHEMA.map((field) => {
+    const fields = VISIBLE_FIELD_SCHEMA.map((field) => {
       const rows = explorerRows(field, () => requestRows, sessions);
       const values = rows.map((r) => r[field.name]).filter((v) => v != null && v !== "" && v !== 0);
       const nonEmpty = values.length;
@@ -629,7 +630,7 @@ export class CoachService {
 
   getDataExplorer(fieldName: string, filter?: DateFilter) {
     if (!isString(fieldName) || !fieldName) return { error: "No field specified" };
-    const fieldInfo = FIELD_SCHEMA.find((f) => f.name === fieldName);
+    const fieldInfo = VISIBLE_FIELD_SCHEMA.find((f) => f.name === fieldName);
     if (!fieldInfo) return { error: `Unknown field: ${fieldName}` };
 
     const f = validateDateFilter(filter);
@@ -736,9 +737,9 @@ export class CoachService {
       stats: a.getStats(f),
       flowState: a.getFlowState(f),
       insights: a.getInsights(f),
-      codeProduction: a.getCodeProduction(f),
+      codeProduction: withoutProductionHarness(a.getCodeProduction(f)),
       workLifeBalance: a.getWorkLifeBalance(f),
-      dailyActivity: a.getDailyActivity(f),
+      dailyActivity: withoutDailyHarness(a.getDailyActivity(f)),
       workflowOptimization: a.getWorkflowOptimization(f),
       antiPatterns: a.getAntiPatterns(f),
       workTypes,

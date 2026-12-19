@@ -12,7 +12,7 @@ and renders the reports in OpenCode's native plugin UI. Read-only, zero telemetr
 
 - **45 readiness rules** with editable markdown + DSL rule files, live testing, and a rule playground
 - **13 native dashboard pages** across Observe, Measure, Improve, and Level Up
-- **13 `coach_*` tools**, a `coach` agent, and `/coach-summary|improve|compare|flow` slash commands
+- **12 `coach_*` tools**, a `coach` agent, and `/coach-summary|improve|flow` slash commands
 - **Single TypeScript plugin package** — backend, analytics core, and native frontend; no sidecar or
   native binary
 - **OpenCode data support** — current V2 SQLite schema (`session_v2` / `session_message` /
@@ -24,23 +24,26 @@ and renders the reports in OpenCode's native plugin UI. Read-only, zero telemetr
 | Area | Pages |
 |---|---|
 | **Observe** | Dashboard (practice scores, trends, activity, breakdowns, suggestions), Timeline (autonomy, waits, session families), Coding Moments |
-| **Measure** | Output (AI vs user code volume by language/workspace/model/harness), Patterns (work-hours heatmap, calendar, project overview), Curiosity (inquiry balance, investigation sources, languages, sequences) |
+| **Measure** | Output (AI vs user code volume by language/workspace/model), Patterns (work-hours heatmap, calendar, project overview), Curiosity (inquiry balance, investigation sources, languages, sequences) |
 | **Improve** | Anti-Patterns (practice scores, findings, suggestions, examples), Rules (browse, view/edit source, live test, save, NL draft), Rule Playground, Data Explorer, Skill Finder opportunities, Context Health (Context Quality, Context Management, Prompt Cache, Token Types) |
 | **Level Up** | Learning (local focus tips), Achievements, Agentic SDLC, Share (summary copy) |
 
-Global filters: workspace, harness, and date range (7d / 30d / 90d / All). Sync re-reads local
+Global filters: workspace and date range (7d / 30d / 90d / All). Sync re-reads local
 OpenCode data on demand.
 
 ### Tools and chat integration
 
-The plugin registers 13 Coach tools in the OpenCode `coach` namespace:
+The plugin registers 12 Coach tools in the OpenCode `coach` namespace:
 `summary`, `activity`, `credits`, `codeProduction`, `flow`, `patterns`, `insights`, `wellbeing`,
-`workflows`, `harnessComparison`, `sessions`, `contextHealth`, `timeline`.
+`workflows`, `sessions`, `contextHealth`, `timeline`.
+
+Because this plugin reads OpenCode data only, the UI and tool surface omit harness selection,
+harness comparison, and per-harness breakdowns. The analytics core still tags sessions with
+`harness: "OpenCode"` internally so upstream rule and DSL semantics stay intact.
 
 It also adds a `coach` agent and slash commands:
 - `/coach-summary` — quick usage overview
 - `/coach-improve` — top improvement recommendations
-- `/coach-compare` — compare AI coding tools
 - `/coach-flow` — flow and focus analysis
 
 Tools read the loaded dashboard data (open Coach once or run Sync first). Tool output is redacted

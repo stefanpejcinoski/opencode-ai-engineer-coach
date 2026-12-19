@@ -60,7 +60,6 @@ export function renderOutputPage(ctx: PageContext): UiNode {
   const langRows = seriesRows(byLang.labels, byLang.aiLoc, byLang.userLoc, "lang");
   const workspaceRows = seriesRows(byWorkspace.labels, byWorkspace.aiLoc, byWorkspace.userLoc, "ws");
   const modelRows = recordRows(cp.dailyByModel, cp.dailyRemovedByModel, "model");
-  const harnessRows = recordRows(cp.dailyByHarness, cp.dailyRemovedByHarness, "harness");
   const timelineLabels = timeline.labels ?? [];
   const dailyRows = timelineLabels
     .map((label, i) => ({ label, i }))
@@ -151,18 +150,6 @@ export function renderOutputPage(ctx: PageContext): UiNode {
         ],
         modelRows,
         "No per-model output data in this range.",
-      ),
-    ]),
-    section("By Harness", [
-      dataTable(
-        [
-          { key: "name", title: "Harness", width: "full" },
-          { key: "gross", title: "AI LoC", width: 100, align: "end" },
-          { key: "removed", title: "Removed", width: 100, align: "end" },
-          { key: "net", title: "Net", width: 100, align: "end" },
-        ],
-        harnessRows,
-        "No per-harness output data in this range.",
       ),
     ]),
   ]);

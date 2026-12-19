@@ -65,7 +65,6 @@ export interface AppActions {
   navigate(page: PageId, group?: string): void;
   setRange(range: RangeKey): void;
   setWorkspace(workspaceId: string | undefined): void;
-  setHarness(harness: string | undefined): void;
   retry(): void;
   sync(): void;
   togglePattern(id: string, open: boolean): void;
@@ -239,9 +238,6 @@ export function createCoachApp(options: AppOptions): CoachApp {
     },
     setWorkspace(workspaceId) {
       applyFilter(() => options.controller.setWorkspace(workspaceId || undefined));
-    },
-    setHarness(harness) {
-      applyFilter(() => options.controller.setHarness(harness || undefined));
     },
     retry() {
       options.controller.ensureLoaded(true);
@@ -603,10 +599,6 @@ export function createCoachApp(options: AppOptions): CoachApp {
       { value: "", label: "All workspaces" },
       ...state.shell.workspaces.map((w) => ({ value: w.id, label: w.name })),
     ];
-    const harnessOptions = [
-      { value: "", label: "All harnesses" },
-      ...state.shell.harnesses.map((h) => ({ value: h, label: h })),
-    ];
     return ui.frame(
       {
         direction: "row",
@@ -630,15 +622,6 @@ export function createCoachApp(options: AppOptions): CoachApp {
                 options: workspaceOptions,
                 minW: 150,
                 onChange: (event) => actions.setWorkspace(event.value || undefined),
-              }),
-              ui.text("Harness", { size: 11, color: "text-weak" }),
-              ui.select({
-                key: "filter-harness",
-                label: "Harness",
-                value: state.filter.harness ?? "",
-                options: harnessOptions,
-                minW: 130,
-                onChange: (event) => actions.setHarness(event.value || undefined),
               }),
               ui.segmented({
                 key: "filter-range",
@@ -790,7 +773,7 @@ export function createCoachApp(options: AppOptions): CoachApp {
           ui.col({ grow: 1, pad: 16, gap: 12, scrollY: true, minW: 0 }, [
             renderPageBody(state, pageState),
             ui.text(
-              `Local analytics only · data stays on this machine · LLM features ${llmAvailable(state) ? "available" : "off"} · ${state.shell.workspaces.length} workspaces · ${state.shell.harnesses.length} harnesses`,
+              `Local analytics only · data stays on this machine · LLM features ${llmAvailable(state) ? "available" : "off"} · ${state.shell.workspaces.length} workspaces`,
               { size: 11, color: "text-weaker", pt: 8 },
             ),
           ]),

@@ -9,8 +9,7 @@ import {
 } from "../gui/view-model";
 
 const stats = { totalSessions: 2, totalWorkspaces: 1, totalRequests: 5 };
-const workspaces = [{ id: "opencode-1", name: "repo", harnesses: ["OpenCode"] }];
-const harnesses = ["OpenCode"];
+const workspaces = [{ id: "opencode-1", name: "repo" }];
 
 describe("initialDashboardState", () => {
   it("starts idle on a local server", () => {
@@ -27,15 +26,15 @@ describe("dashboardReducer", () => {
     const loading = dashboardReducer(initialDashboardState(true), { type: "load" });
     expect(loading.status).toBe("loading");
 
-    const ready = dashboardReducer(loading, { type: "loaded", stats, workspaces, harnesses });
-    expect(ready).toEqual({ status: "ready", stats, workspaces, harnesses });
+    const ready = dashboardReducer(loading, { type: "loaded", stats, workspaces });
+    expect(ready).toEqual({ status: "ready", stats, workspaces });
   });
 
   it("ignores load while loading and while ready", () => {
     const loading: DashboardState = { status: "loading" };
     expect(dashboardReducer(loading, { type: "load" })).toBe(loading);
 
-    const ready: DashboardState = { status: "ready", stats, workspaces, harnesses };
+    const ready: DashboardState = { status: "ready", stats, workspaces };
     expect(dashboardReducer(ready, { type: "load" })).toBe(ready);
   });
 
@@ -70,8 +69,8 @@ describe("dashboardReducer", () => {
     const failed = dashboardReducer({ status: "loading" }, { type: "failed", error: "boom" });
     expect(failed).toEqual({ status: "error", error: "boom" });
 
-    const loaded = dashboardReducer(failed, { type: "loaded", stats, workspaces, harnesses });
-    expect(loaded).toEqual({ status: "ready", stats, workspaces, harnesses });
+    const loaded = dashboardReducer(failed, { type: "loaded", stats, workspaces });
+    expect(loaded).toEqual({ status: "ready", stats, workspaces });
     expect(loaded.error).toBeUndefined();
   });
 
@@ -82,7 +81,6 @@ describe("dashboardReducer", () => {
         type: "loaded",
         stats: { totalSessions: 0, totalWorkspaces: 0, totalRequests: 0 },
         workspaces: [],
-        harnesses: [],
       },
     );
 
@@ -90,7 +88,6 @@ describe("dashboardReducer", () => {
       status: "ready",
       stats: { totalSessions: 0, totalWorkspaces: 0, totalRequests: 0 },
       workspaces: [],
-      harnesses: [],
     });
   });
 
@@ -99,27 +96,27 @@ describe("dashboardReducer", () => {
 
     expect(dashboardReducer(remote, { type: "load" })).toBe(remote);
     expect(dashboardReducer(remote, { type: "retry" })).toBe(remote);
-    expect(dashboardReducer(remote, { type: "loaded", stats, workspaces, harnesses })).toBe(remote);
+    expect(dashboardReducer(remote, { type: "loaded", stats, workspaces })).toBe(remote);
     expect(dashboardReducer(remote, { type: "failed", error: "boom" })).toBe(remote);
     expect(dashboardReducer(remote, { type: "refresh" })).toBe(remote);
   });
 
   it("marks a ready dashboard refreshing on refresh and clears it on load", () => {
-    const ready: DashboardState = { status: "ready", stats, workspaces, harnesses };
+    const ready: DashboardState = { status: "ready", stats, workspaces };
 
     const refreshing = dashboardReducer(ready, { type: "refresh" });
-    expect(refreshing).toEqual({ status: "ready", stats, workspaces, harnesses, refreshing: true });
+    expect(refreshing).toEqual({ status: "ready", stats, workspaces, refreshing: true });
 
-    const refreshed = dashboardReducer(refreshing, { type: "loaded", stats, workspaces, harnesses });
-    expect(refreshed).toEqual({ status: "ready", stats, workspaces, harnesses });
+    const refreshed = dashboardReducer(refreshing, { type: "loaded", stats, workspaces });
+    expect(refreshed).toEqual({ status: "ready", stats, workspaces });
     expect(refreshed.refreshing).toBeUndefined();
   });
 
   it("clears refreshing when a forced refresh fails", () => {
-    const refreshing: DashboardState = { status: "ready", stats, workspaces, harnesses, refreshing: true };
+    const refreshing: DashboardState = { status: "ready", stats, workspaces, refreshing: true };
 
     const failed = dashboardReducer(refreshing, { type: "failed", error: "boom" });
-    expect(failed).toEqual({ status: "error", stats, workspaces, harnesses, error: "boom" });
+    expect(failed).toEqual({ status: "error", stats, workspaces, error: "boom" });
     expect(failed.refreshing).toBeUndefined();
   });
 
@@ -154,15 +151,15 @@ describe("defaultOpenTarget", () => {
 });
 
 describe("workspaceRows", () => {
-  it("formats harness lists for table rows", () => {
+  it("formats workspace table rows", () => {
     expect(
       workspaceRows([
-        { id: "opencode-1", name: "repo", harnesses: ["OpenCode", "Other"] },
+        { id: "opencode-1", name: "repo" },
         { id: "opencode-2", name: "empty" },
       ]),
     ).toEqual([
-      { id: "opencode-1", name: "repo", harnessCount: 2, harnesses: "OpenCode, Other" },
-      { id: "opencode-2", name: "empty", harnessCount: 0, harnesses: "" },
+      { id: "opencode-1", name: "repo" },
+      { id: "opencode-2", name: "empty" },
     ]);
   });
 });

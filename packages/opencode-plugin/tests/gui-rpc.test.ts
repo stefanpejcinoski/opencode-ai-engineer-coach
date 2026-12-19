@@ -13,12 +13,12 @@ describe("rpcClient", () => {
   it("unwraps the RPC output envelope for array results", async () => {
     const RpcAsync = vi.fn(async () => ({
       ok: true,
-      json: { output: [{ id: "repo", name: "repo", harnesses: ["OpenCode"] }] },
+      json: { output: [{ id: "repo", name: "repo" }] },
     }));
     const rpc = rpcClient({ RpcAsync });
 
     await expect(rpc("getWorkspaces", {})).resolves.toEqual([
-      { id: "repo", name: "repo", harnesses: ["OpenCode"] },
+      { id: "repo", name: "repo" },
     ]);
   });
 

@@ -235,7 +235,6 @@ export function renderTimelinePage(ctx: PageContext): UiNode {
     id: `session-${s.index}-${s.record.id}`,
     session: `${s.record.name || "(unnamed)"}${s.ctx ? " (context)" : s.record.parent != null && s.record.parent >= 0 ? " ↳ child" : ""}`,
     repo: s.record.repo || "—",
-    harness: s.record.harness || "—",
     model: s.record.model || "—",
     turns: s.turnCount,
     typed: s.typedCount,
@@ -281,7 +280,6 @@ export function renderTimelinePage(ctx: PageContext): UiNode {
         [
           { key: "session", title: "Session", width: "full" },
           { key: "repo", title: "Repo", width: 120 },
-          { key: "harness", title: "Harness", width: 110 },
           { key: "model", title: "Model", width: 120 },
           { key: "turns", title: "Turns", width: 60, align: "end" },
           { key: "typed", title: "Typed", width: 60, align: "end" },

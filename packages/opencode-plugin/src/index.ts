@@ -50,7 +50,6 @@ export default Plugin.define({
       sync: async () => service.sync(),
       getStats: async (input: unknown) => service.getStats(validateDateFilter(input)),
       getWorkspaces: async () => service.getWorkspaces(),
-      getHarnesses: async () => service.getHarnesses(),
       getDashboardData: async (input: unknown) =>
         service.getDashboardData(validateDateFilter(input)),
       getOutputData: async (input: unknown) => service.getOutputData(validateDateFilter(input)),
@@ -72,8 +71,6 @@ export default Plugin.define({
       getFlowState: async (input: unknown) => service.getFlowState(validateDateFilter(input)),
       getWorkflowOptimization: async (input: unknown) =>
         service.getWorkflowOptimization(validateDateFilter(input)),
-      getHarnessComparison: async (input: unknown) =>
-        service.getHarnessComparison(validateDateFilter(input)),
       getSessions: async (input: unknown) => {
         const { page, pageSize, filter, search } = validateSessionsParams(input);
         return service.getSessions(page, pageSize, filter, search);

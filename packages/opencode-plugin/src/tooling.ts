@@ -18,7 +18,6 @@ import {
   formatInsights,
   formatWellbeing,
   formatWorkflows,
-  formatHarnessComparison,
   formatSessions,
   formatContextHealth,
   formatTimeline,
@@ -33,12 +32,11 @@ export interface CoachAnalyzerSource {
 /* ---- shared helpers ---- */
 
 function parseFilter(input: Record<string, unknown>): DateFilter | undefined {
-  if (!input.fromDate && !input.toDate && !input.workspaceId && !input.harness) return undefined;
+  if (!input.fromDate && !input.toDate && !input.workspaceId) return undefined;
   const f: DateFilter = {};
   if (typeof input.fromDate === "string") f.fromDate = input.fromDate;
   if (typeof input.toDate === "string") f.toDate = input.toDate;
   if (typeof input.workspaceId === "string") f.workspaceId = input.workspaceId;
-  if (typeof input.harness === "string") f.harness = input.harness;
   return f;
 }
 
@@ -59,10 +57,6 @@ const FILTER_SCHEMA = {
   fromDate: { type: "string" as const, description: "ISO date string (YYYY-MM-DD) for the start of the date range" },
   toDate: { type: "string" as const, description: "ISO date string (YYYY-MM-DD) for the end of the date range" },
   workspaceId: { type: "string" as const, description: "Filter to a specific workspace by its ID" },
-  harness: {
-    type: "string" as const,
-    description: 'Filter to a specific AI coding tool (e.g. "VS Code", "Claude", "Copilot CLI")',
-  },
 };
 
 export const NO_DATA_MESSAGE =
@@ -100,7 +94,7 @@ export const COACH_TOOL_DEFS: CoachToolDef[] = [
   {
     name: "activity",
     description:
-      "Get daily activity data including requests, LOC produced, sessions, and harness breakdown. Good for understanding work patterns and productivity trends.",
+      "Get daily activity data including requests, LOC produced, and sessions. Good for understanding work patterns and productivity trends.",
     input: filterInput,
     invoke: (a, input) => textResult(formatActivity(a, parseFilter(input))),
   },
@@ -157,13 +151,6 @@ export const COACH_TOOL_DEFS: CoachToolDef[] = [
       "Get repeated workflow clusters that could be automated with custom skills, including frequency, workspaces, and draft skill suggestions.",
     input: filterInput,
     invoke: (a, input) => textResult(formatWorkflows(a, parseFilter(input))),
-  },
-  {
-    name: "harnessComparison",
-    description:
-      "Compare AI coding tools (VS Code, Claude, Copilot CLI, etc.) side-by-side: sessions, requests, LOC, models used, cancel rates, and activity days.",
-    input: filterInput,
-    invoke: (a, input) => textResult(formatHarnessComparison(a, parseFilter(input))),
   },
   {
     name: "sessions",
@@ -295,11 +282,10 @@ Strategy:
 2. For improvement questions ("how can I improve?", "what should I fix?"), use coach_patterns
 3. For productivity questions ("am I productive?", "code output"), combine coach_codeProduction and coach_flow
 4. For wellbeing questions ("burnout", "work hours", "balance"), use coach_wellbeing
-5. For tool comparison ("which tool is better?", "VS Code vs Claude"), use coach_harnessComparison
-6. For context/config questions ("agentic readiness", "instructions quality", "prompt cache", "why did my cache break"), use coach_contextHealth
-7. For session drill-down ("show me session X", "recent sessions"), use coach_sessions
-8. For autonomy and delegation questions ("how much did agents work on their own?", "did my child sessions need me?", "where did my credits go?"), use coach_timeline
-9. Cross-reference multiple tools when questions span domains`;
+5. For context/config questions ("agentic readiness", "instructions quality", "prompt cache", "why did my cache break"), use coach_contextHealth
+6. For session drill-down ("show me session X", "recent sessions"), use coach_sessions
+7. For autonomy and delegation questions ("how much did agents work on their own?", "did my child sessions need me?", "where did my credits go?"), use coach_timeline
+8. Cross-reference multiple tools when questions span domains`;
   return `${PERSONA}\n\nToday's date is ${today}. Use this to resolve relative time references (e.g. "last week", "past month") into correct fromDate/toDate ISO strings when calling tools.\n\n${heuristics}`;
 }
 
@@ -353,11 +339,6 @@ export const COACH_COMMANDS: CoachCommandDef[] = [
     defaultPrompt: "Analyze my usage patterns and give me the top 3 things I should improve, with specific actions.",
   },
   {
-    name: "coach-compare",
-    description: "Compare your AI coding tools",
-    defaultPrompt: "Compare the AI coding tools I use and tell me which is most effective for what.",
-  },
-  {
     name: "coach-flow",
     description: "Analyze your flow & focus",
     defaultPrompt:
@@ -367,7 +348,7 @@ export const COACH_COMMANDS: CoachCommandDef[] = [
 
 export function resolveCoachCommandText(defaultPrompt: string, promptText: string | undefined): string {
   const requested = (promptText ?? "").trim();
-  return `${requested || defaultPrompt}\n\nUse the coach tools (coach_summary, coach_patterns, coach_flow, coach_codeProduction, coach_harnessComparison, and others as needed) to answer from my AI Engineer Coach data.`;
+  return `${requested || defaultPrompt}\n\nUse the coach tools (coach_summary, coach_patterns, coach_flow, coach_codeProduction, and others as needed) to answer from my AI Engineer Coach data.`;
 }
 
 export async function registerCoachCommands(ctx: CoachPluginContext): Promise<void> {

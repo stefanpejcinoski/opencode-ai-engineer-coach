@@ -45,7 +45,6 @@ export interface CoachController {
   setPage(page: PageId): void;
   setRange(range: RangeKey): void;
   setWorkspace(workspaceId: string | undefined): void;
-  setHarness(harness: string | undefined): void;
   invalidatePage(page: PageId): void;
   refresh(): void;
 }
@@ -206,15 +205,13 @@ export function createCoachController(options: CoachControllerOptions): CoachCon
         const pagePromise = fetchPage(targetPage, targetFilter, now())
           .then((data) => ({ ok: true as const, data }))
           .catch((error) => ({ ok: false as const, error: errorMessage(error) }));
-        const [workspacesRaw, harnessesRaw, capabilitiesRaw] = await Promise.all([
+        const [workspacesRaw, capabilitiesRaw] = await Promise.all([
           rpc<WorkspaceInfo[]>("getWorkspaces", {}),
-          rpc<string[]>("getHarnesses", {}).catch(() => state.shell.harnesses),
           rpc<unknown>("getCapabilities", {}).catch(() => undefined),
           pagePromise,
         ]);
         const pageOutcome = await pagePromise;
         const workspaces = Array.isArray(workspacesRaw) ? workspacesRaw : [];
-        const harnesses = Array.isArray(harnessesRaw) ? harnessesRaw : state.shell.harnesses;
         const capabilities = normalizeCapabilities(capabilitiesRaw) ?? state.shell.capabilities;
 
         if (generation !== token) {
@@ -222,7 +219,7 @@ export function createCoachController(options: CoachControllerOptions): CoachCon
           // ensureLoaded fetch the report for the new key.
           commit({
             ...state,
-            shell: { ...withoutRefreshing(state.shell), status: "ready", workspaces, harnesses, capabilities, error: undefined },
+            shell: { ...withoutRefreshing(state.shell), status: "ready", workspaces, capabilities, error: undefined },
           });
           continueLoad = true;
         } else {
@@ -234,7 +231,7 @@ export function createCoachController(options: CoachControllerOptions): CoachCon
           };
           commit({
             ...state,
-            shell: { ...withoutRefreshing(state.shell), status: "ready", workspaces, harnesses, capabilities, error: undefined },
+            shell: { ...withoutRefreshing(state.shell), status: "ready", workspaces, capabilities, error: undefined },
             pages: nextPages,
           });
           const currentKey = pageCacheKey(state.page, state.filter);
@@ -288,14 +285,12 @@ export function createCoachController(options: CoachControllerOptions): CoachCon
   function publishFilterChange(nextFilter: FilterState): void {
     if (
       nextFilter.range === state.filter.range &&
-      (nextFilter.workspaceId ?? "") === (state.filter.workspaceId ?? "") &&
-      (nextFilter.harness ?? "") === (state.filter.harness ?? "")
+      (nextFilter.workspaceId ?? "") === (state.filter.workspaceId ?? "")
     ) {
       return;
     }
     const clean: FilterState = { range: nextFilter.range };
     if (nextFilter.workspaceId) clean.workspaceId = nextFilter.workspaceId;
-    if (nextFilter.harness) clean.harness = nextFilter.harness;
     generation += 1;
     commit({ ...state, filter: clean, pages: {} });
     options.onChange();
@@ -315,10 +310,6 @@ export function createCoachController(options: CoachControllerOptions): CoachCon
 
   function setWorkspace(workspaceId: string | undefined): void {
     publishFilterChange({ ...state.filter, workspaceId });
-  }
-
-  function setHarness(harness: string | undefined): void {
-    publishFilterChange({ ...state.filter, harness });
   }
 
   function invalidatePage(page: PageId): void {
@@ -343,7 +334,6 @@ export function createCoachController(options: CoachControllerOptions): CoachCon
     setPage,
     setRange,
     setWorkspace,
-    setHarness,
     invalidatePage,
     refresh,
   };

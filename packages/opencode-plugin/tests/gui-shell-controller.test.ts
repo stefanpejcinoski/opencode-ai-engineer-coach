@@ -4,10 +4,9 @@ import { createCoachController, type CoachControllerOptions } from "../gui/shell
 type FakeResponse = { ok: boolean; json?: unknown; error?: string };
 
 const workspaces = [
-  { id: "ws-1", name: "repo", harnesses: ["OpenCode"] },
-  { id: "ws-2", name: "other", harnesses: ["OpenCode"] },
+  { id: "ws-1", name: "repo" },
+  { id: "ws-2", name: "other" },
 ];
-const harnesses = ["OpenCode", "Claude Code"];
 const dashboard = {
   stats: { totalSessions: 2, totalWorkspaces: 1, totalRequests: 5 },
   antiPatterns: { patterns: [], groupScores: [] },
@@ -30,8 +29,6 @@ function successHandler(method: string): FakeResponse {
       return { ok: true, json: { output: { sessions: 2 } } };
     case "getWorkspaces":
       return { ok: true, json: { output: workspaces } };
-    case "getHarnesses":
-      return { ok: true, json: { output: harnesses } };
     case "getCapabilities":
       return { ok: true, json: { output: { host: "desktop", llm: true } } };
     case "getDashboardData":
@@ -93,14 +90,12 @@ describe("coach shell controller loading", () => {
     const state = controller.state();
     expect(state.shell.status).toBe("ready");
     expect(state.shell.workspaces).toEqual(workspaces);
-    expect(state.shell.harnesses).toEqual(harnesses);
     expect(state.shell.capabilities).toEqual({ host: "desktop", llm: true });
-    expect(state.pages["dashboard|30d||"]).toEqual({ status: "ready", data: dashboard });
+    expect(state.pages["dashboard|30d|"]).toEqual({ status: "ready", data: dashboard });
     expect(calls[0].method).toBe("sync");
     expect(calls.map((c) => c.method).sort()).toEqual([
       "getCapabilities",
       "getDashboardData",
-      "getHarnesses",
       "getWorkspaces",
       "sync",
     ]);
@@ -124,16 +119,16 @@ describe("coach shell controller loading", () => {
     controller.setPage("timeline");
     expect(tasks).toHaveLength(1);
     expect(controller.state().page).toBe("timeline");
-    expect(controller.state().pages["timeline|30d||"]).toEqual({ status: "loading" });
+    expect(controller.state().pages["timeline|30d|"]).toEqual({ status: "loading" });
     await tasks.shift()!();
-    expect(controller.state().pages["timeline|30d||"]).toEqual({ status: "ready", data: timeline });
+    expect(controller.state().pages["timeline|30d|"]).toEqual({ status: "ready", data: timeline });
     expect(calls.length).toBe(callsAfterInitial + 1);
     expect(calls[calls.length - 1].method).toBe("getTimelineData");
 
     // Switching back to dashboard uses its cached report, no new RPC.
     controller.setPage("dashboard");
     expect(tasks).toHaveLength(0);
-    expect(controller.state().pages["dashboard|30d||"]).toEqual({ status: "ready", data: dashboard });
+    expect(controller.state().pages["dashboard|30d|"]).toEqual({ status: "ready", data: dashboard });
     expect(calls.length).toBe(callsAfterInitial + 1);
   });
 
@@ -147,10 +142,10 @@ describe("coach shell controller loading", () => {
 
     controller.setRange("7d");
     expect(controller.state().filter).toEqual({ range: "7d" });
-    expect(Object.keys(controller.state().pages)).toEqual(["timeline|7d||"]);
+    expect(Object.keys(controller.state().pages)).toEqual(["timeline|7d|"]);
     expect(tasks).toHaveLength(1);
     await tasks.shift()!();
-    expect(controller.state().pages["timeline|7d||"].status).toBe("ready");
+    expect(controller.state().pages["timeline|7d|"].status).toBe("ready");
     expect(calls.length).toBe(callsBeforeFilter + 1);
     expect(calls[calls.length - 1].method).toBe("getTimelineData");
     expect(calls[calls.length - 1].input?.filter).toMatchObject({});
@@ -163,10 +158,6 @@ describe("coach shell controller loading", () => {
     // no empty/undefined keys in the wire filter
     expect(calls[calls.length - 1].input?.filter).not.toHaveProperty("harness");
     expect(calls[calls.length - 1].input?.filter).not.toHaveProperty("toDate");
-
-    controller.setHarness("OpenCode");
-    await tasks.shift()!();
-    expect(calls[calls.length - 1].input?.filter).toMatchObject({ workspaceId: "ws-1", harness: "OpenCode" });
 
     // A previous page's cache was discarded by filter changes.
     controller.setPage("dashboard");
@@ -205,7 +196,7 @@ describe("coach shell controller loading", () => {
     expect(tasks).toHaveLength(1);
     await tasks.shift()!();
     expect(controller.state().shell.status).toBe("ready");
-    expect(controller.state().pages["dashboard|30d||"]).toEqual({ status: "ready", data: dashboard });
+    expect(controller.state().pages["dashboard|30d|"]).toEqual({ status: "ready", data: dashboard });
   });
 
   it("records page report failures, keeps no auto-retry, and refreshes on force", async () => {
@@ -218,19 +209,19 @@ describe("coach shell controller loading", () => {
     });
     controller.ensureLoaded();
     await tasks.shift()!();
-    expect(controller.state().pages["dashboard|30d||"].status).toBe("ready");
+    expect(controller.state().pages["dashboard|30d|"].status).toBe("ready");
 
     failPage = true;
     controller.ensureLoaded(true);
     expect(controller.state().shell.refreshing).toBe(true);
-    expect(controller.state().pages["dashboard|30d||"]).toEqual({
+    expect(controller.state().pages["dashboard|30d|"]).toEqual({
       status: "ready",
       data: dashboard,
       refreshing: true,
     });
     await tasks.shift()!();
     expect(controller.state().shell.status).toBe("ready");
-    expect(controller.state().pages["dashboard|30d||"]).toEqual({ status: "error", error: "report failed" });
+    expect(controller.state().pages["dashboard|30d|"]).toEqual({ status: "error", error: "report failed" });
     const callsAfterFailure = calls.length;
 
     controller.ensureLoaded();
@@ -241,7 +232,7 @@ describe("coach shell controller loading", () => {
     failPage = false;
     controller.ensureLoaded(true);
     await tasks.shift()!();
-    expect(controller.state().pages["dashboard|30d||"]).toEqual({ status: "ready", data: dashboard });
+    expect(controller.state().pages["dashboard|30d|"]).toEqual({ status: "ready", data: dashboard });
   });
 
   it("normalizes playground, explorer and rules payloads", async () => {
@@ -251,7 +242,7 @@ describe("coach shell controller loading", () => {
 
     controller.setPage("playground");
     await tasks.shift()!();
-    expect(controller.state().pages["playground|30d||"]).toEqual({
+    expect(controller.state().pages["playground|30d|"]).toEqual({
       status: "ready",
       data: {
         fields: [{ name: "messageLength", type: "number" }],
@@ -262,14 +253,14 @@ describe("coach shell controller loading", () => {
 
     controller.setPage("explorer");
     await tasks.shift()!();
-    expect(controller.state().pages["explorer|30d||"]).toEqual({
+    expect(controller.state().pages["explorer|30d|"]).toEqual({
       status: "ready",
       data: { fields: [{ name: "messageLength", scope: "request" }], requestCount: 5, sessionCount: 2 },
     });
 
     controller.setPage("rules");
     await tasks.shift()!();
-    expect(controller.state().pages["rules|30d||"]).toEqual({
+    expect(controller.state().pages["rules|30d|"]).toEqual({
       status: "ready",
       data: [{ id: "r1", name: "Rule 1" }],
     });
@@ -286,8 +277,8 @@ describe("coach shell controller loading", () => {
     const callsBefore = calls.length;
 
     controller.invalidatePage("rules");
-    expect(controller.state().pages["rules|30d||"]).toBeUndefined();
-    expect(controller.state().pages["timeline|30d||"].status).toBe("ready");
+    expect(controller.state().pages["rules|30d|"]).toBeUndefined();
+    expect(controller.state().pages["timeline|30d|"].status).toBe("ready");
     expect(tasks).toHaveLength(0);
 
     controller.setPage("rules");
@@ -297,10 +288,9 @@ describe("coach shell controller loading", () => {
     expect(calls[calls.length - 1].method).toBe("getRules");
   });
 
-  it("falls back when getHarnesses or getCapabilities fail but sync and workspaces succeed", async () => {
+  it("falls back when getCapabilities fails but sync and workspaces succeed", async () => {
     const { controller, tasks } = setup({
       handler: (method) => {
-        if (method === "getHarnesses") return { ok: false, error: "no harnesses" };
         if (method === "getCapabilities") return { ok: false, error: "no caps" };
         return successHandler(method);
       },
@@ -308,9 +298,8 @@ describe("coach shell controller loading", () => {
     controller.ensureLoaded();
     await tasks.shift()!();
     expect(controller.state().shell.status).toBe("ready");
-    expect(controller.state().shell.harnesses).toEqual([]);
     expect(controller.state().shell.capabilities).toBeUndefined();
-    expect(controller.state().pages["dashboard|30d||"].status).toBe("ready");
+    expect(controller.state().pages["dashboard|30d|"].status).toBe("ready");
   });
 });
 
@@ -329,18 +318,18 @@ describe("coach shell controller remote gating", () => {
     controller.ensureLoaded();
     await tasks.shift()!();
     expect(controller.state().shell.status).toBe("ready");
-    expect(calls).toHaveLength(5);
+    expect(calls).toHaveLength(4);
 
     local = false;
     controller.ensureLoaded();
     controller.ensureLoaded(true);
     expect(controller.state().shell.status).toBe("ready");
     expect(tasks).toHaveLength(0);
-    expect(calls).toHaveLength(5);
+    expect(calls).toHaveLength(4);
 
     local = true;
     controller.ensureLoaded();
     expect(tasks).toHaveLength(0);
-    expect(calls).toHaveLength(5);
+    expect(calls).toHaveLength(4);
   });
 });

@@ -70,12 +70,11 @@ const defaultResponses = {
     ok: true,
     json: {
       output: [
-        { id: "repo", name: "repo", recent: true, harnesses: ["OpenCode"] },
-        { id: "other", name: "Other Project", harnesses: ["OpenCode"] },
+        { id: "repo", name: "repo", recent: true },
+        { id: "other", name: "Other Project" },
       ],
     },
   },
-  getHarnesses: { ok: true, json: { output: ["OpenCode"] } },
   getCapabilities: { ok: true, json: { output: { host: "desktop", llm: false } } },
   getDashboardData: {
     ok: true,
@@ -92,7 +91,6 @@ const defaultResponses = {
           ],
         },
         dailyActivity: { labels: ["2026-12-18"], values: [2], loc: [40], sessions: [1] },
-        harnessBreakdown: { labels: ["OpenCode"], sessions: [1], requests: [2] },
         workspaceBreakdown: { labels: ["repo"], values: [2] },
         workflows: {
           clusters: [{ id: "wf-1", label: "run tests for changed files", occurrences: 3, sessions: 1, examples: ["run tests"] }],
@@ -111,7 +109,6 @@ const defaultResponses = {
             id: "s1",
             name: "Session one",
             repo: "repo",
-            harness: "OpenCode",
             model: "gpt-5",
             parent: -1,
             turns: [{ t: 1766000000000, d: 60000, k: "you", tok: 120 }],
@@ -222,8 +219,8 @@ const defaultResponses = {
       output: {
         configHealth: { overallScore: 50, workspaces: [], agenticReadiness: { score: 50, signals: [] } },
         contextManagement: { overallScore: 60, workspaces: [] },
-        promptCache: { harnesses: [] },
-        tokenTypes: { sources: [], harnesses: [] },
+        promptCache: {},
+        tokenTypes: { sources: [] },
       },
     },
   },
@@ -394,7 +391,6 @@ describe("GUI plugin wiring", () => {
     expect(h.rpcCalls.slice().sort()).toEqual([
       "getCapabilities",
       "getDashboardData",
-      "getHarnesses",
       "getWorkspaces",
       "sync",
     ]);
@@ -419,7 +415,7 @@ describe("GUI plugin wiring", () => {
     expect(h.registrations.titlebarItems[0].show().busy).toBe(true);
 
     await h.spawned.shift()();
-    expect(h.rpcCalls).toHaveLength(10);
+    expect(h.rpcCalls).toHaveLength(8);
     const afterTree = panel.render(view, {});
     expect(findButton(afterTree, "Sync").args[0]).toMatchObject({ disabled: false, loading: false });
   });

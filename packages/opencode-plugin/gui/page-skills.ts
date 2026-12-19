@@ -88,9 +88,6 @@ export function renderSkillsPage(ctx: PageContext): UiNode {
                     cluster.workspaces && cluster.workspaces.length > 0
                       ? ui.text(`Workspaces: ${cluster.workspaces.join(", ")}`, { size: 11, color: "text-weak", wrap: true })
                       : null,
-                    cluster.harnesses && cluster.harnesses.length > 0
-                      ? ui.text(`Harnesses: ${cluster.harnesses.join(", ")}`, { size: 11, color: "text-weak", wrap: true })
-                      : null,
                     cluster.canonicalPrompt
                       ? ui.text(`Canonical prompt: ${cluster.canonicalPrompt}`, { size: 12, color: "text-base", wrap: true })
                       : null,

@@ -97,8 +97,6 @@ export function buildWireFilter(filter: FilterState, nowMs: number): WireFilter 
   if (fromDate) out.fromDate = fromDate;
   const workspaceId = filter.workspaceId?.trim();
   if (workspaceId) out.workspaceId = workspaceId;
-  const harness = filter.harness?.trim();
-  if (harness) out.harness = harness;
   return out;
 }
 
@@ -118,7 +116,6 @@ export function filterSummary(
   nowMs: number,
 ): string {
   const parts = [RANGE_LABELS[filter.range], workspaceLabel(workspaces, filter.workspaceId)];
-  if (filter.harness) parts.push(filter.harness);
   const wire = buildWireFilter(filter, nowMs);
   if (wire.fromDate) parts.push(`from ${wire.fromDate}`);
   return parts.join(" · ");

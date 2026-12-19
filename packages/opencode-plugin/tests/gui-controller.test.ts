@@ -2,8 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createDashboardController, type DashboardControllerOptions } from "../gui/controller";
 
 const stats = { totalSessions: 2, totalWorkspaces: 1, totalRequests: 5 };
-const workspaces = [{ id: "opencode-1", name: "repo", harnesses: ["OpenCode"] }];
-const harnesses = ["OpenCode"];
+const workspaces = [{ id: "opencode-1", name: "repo" }];
 
 type FakeResponse = { ok: boolean; json?: unknown; error?: string };
 
@@ -24,8 +23,6 @@ function successHandler(method: string): FakeResponse {
       return { ok: true, json: stats };
     case "getWorkspaces":
       return { ok: true, json: workspaces };
-    case "getHarnesses":
-      return { ok: true, json: harnesses };
     default:
       return { ok: false, error: `unexpected ${method}` };
   }
@@ -88,14 +85,13 @@ describe("dashboard controller lifecycle", () => {
     expect(tasks).toHaveLength(1);
 
     await tasks.shift()!();
-    expect(controller.state()).toEqual({ status: "ready", stats, workspaces, harnesses });
+    expect(controller.state()).toEqual({ status: "ready", stats, workspaces });
     expect(changes()).toBe(3);
     expect(calls.map((c) => c.method)).toEqual([
       "sync",
       "sync",
       "getStats",
       "getWorkspaces",
-      "getHarnesses",
     ]);
 
     // Redraws while ready do not refresh; Sync button forces a refresh.
@@ -104,14 +100,14 @@ describe("dashboard controller lifecycle", () => {
     expect(changes()).toBe(3);
 
     controller.ensureLoaded(true);
-    expect(controller.state()).toEqual({ status: "ready", stats, workspaces, harnesses, refreshing: true });
+    expect(controller.state()).toEqual({ status: "ready", stats, workspaces, refreshing: true });
     expect(changes()).toBe(4);
     expect(tasks).toHaveLength(1);
 
     await tasks.shift()!();
-    expect(controller.state()).toEqual({ status: "ready", stats, workspaces, harnesses });
+    expect(controller.state()).toEqual({ status: "ready", stats, workspaces });
     expect(changes()).toBe(5);
-    expect(calls).toHaveLength(9);
+    expect(calls).toHaveLength(7);
   });
 
   it("keeps a failed forced refresh in error until the user retries", async () => {
@@ -167,18 +163,18 @@ describe("dashboard controller local/remote gating", () => {
     controller.ensureLoaded();
     await tasks.shift()!();
     expect(controller.state().status).toBe("ready");
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(3);
 
     local = false;
     controller.ensureLoaded();
     controller.ensureLoaded(true);
     expect(controller.state().status).toBe("ready");
     expect(tasks).toHaveLength(0);
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(3);
 
     local = true;
     controller.ensureLoaded();
     expect(tasks).toHaveLength(0);
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(3);
   });
 });

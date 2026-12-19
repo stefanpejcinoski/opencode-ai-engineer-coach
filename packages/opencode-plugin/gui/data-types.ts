@@ -5,7 +5,6 @@ export interface WorkspaceInfo {
   id: string;
   name: string;
   recent?: boolean;
-  harnesses?: string[];
 }
 
 export interface StatsResult {
@@ -19,26 +18,12 @@ export interface HostCapabilities {
   llm: boolean;
 }
 
-export interface DailyHarnessData {
-  harness: string;
-  requests: number[];
-  sessions?: number[];
-  loc?: number[];
-}
-
 export interface DailyActivity {
   labels?: string[];
   values?: number[];
   loc?: number[];
   sessions?: number[];
   workspaces?: number[];
-  byHarness?: DailyHarnessData[];
-}
-
-export interface HarnessBreakdown {
-  labels?: string[];
-  sessions?: number[];
-  requests?: number[];
 }
 
 export interface WorkspaceBreakdown {
@@ -121,7 +106,6 @@ export interface WorkflowCluster {
   occurrences?: number;
   sessions?: number;
   workspaces?: string[];
-  harnesses?: string[];
   avgCorrectionTurns?: number;
   totalTurns?: number;
   cancelRate?: number;
@@ -143,7 +127,6 @@ export interface DashboardData {
   antiPatterns?: AntiPatternData;
   recommendations?: RecommendationResult[];
   dailyActivity?: DailyActivity;
-  harnessBreakdown?: HarnessBreakdown;
   workspaceBreakdown?: WorkspaceBreakdown;
   workLifeBalance?: WorkLifeBalanceResult | null;
   workflows?: WorkflowOptimizationData | WorkflowCluster[] | null;
@@ -169,8 +152,6 @@ export interface CodeProductionData {
   dailyRemovedByWorkspace?: Record<string, number[]>;
   dailyByModel?: Record<string, number[]>;
   dailyRemovedByModel?: Record<string, number[]>;
-  dailyByHarness?: Record<string, number[]>;
-  dailyRemovedByHarness?: Record<string, number[]>;
 }
 
 export interface OutputData {
@@ -228,7 +209,6 @@ export interface PatternsData {
 export interface CuriositySession {
   sessionId?: string;
   workspace?: string;
-  harness?: string;
   name?: string;
   promptPreview?: string;
   date?: string;
@@ -293,7 +273,6 @@ export interface TimelineSessionRecord {
   name?: string;
   branch?: string;
   repo?: string;
-  harness?: string;
   model?: string;
   parent?: number;
   via?: string | null;
@@ -478,7 +457,6 @@ export interface ConfigFileInfo {
 export interface WorkspaceConfigHealth {
   workspaceId?: string;
   workspaceName?: string;
-  harness?: string;
   configFiles?: ConfigFileInfo[];
   hasInstructions?: boolean;
   hasPrompts?: boolean;
@@ -495,25 +473,6 @@ export interface WorkspaceConfigHealth {
   staleDays?: number | null;
 }
 
-export interface ContextProvisionScore {
-  harness?: string;
-  totalRequests?: number;
-  withFileRefs?: number;
-  withCustomInstructions?: number;
-  withSkills?: number;
-  withTools?: number;
-  avgContextItems?: number;
-  score?: number;
-  totalSessions?: number;
-  avgRequestsPerSession?: number;
-  topModels?: { model?: string; count?: number }[];
-  topTools?: { tool?: string; count?: number }[];
-  topReferencedFiles?: { file?: string; count?: number }[];
-  avgPromptLength?: number;
-  cancelRate?: number;
-  modeDistribution?: { mode?: string; count?: number }[];
-}
-
 export interface AgenticSignal {
   id?: string;
   label?: string;
@@ -526,7 +485,6 @@ export interface ConfigHealthData {
   workspaces?: WorkspaceConfigHealth[];
   overallScore?: number;
   agenticReadiness?: { score?: number; signals?: AgenticSignal[] };
-  contextProvisionByHarness?: Record<string, ContextProvisionScore>;
   suggestions?: string[];
   contextAntiPatterns?: AntiPattern[];
 }
@@ -545,9 +503,8 @@ export interface BreakdownLike {
 }
 
 export interface ContextCompositionData {
-  sources?: { source?: string; label?: string; harnesses?: string[]; breakdown?: BreakdownLike; toolHeavyPct?: number | null; avgToolDefinitionTokens?: number | null }[];
-  harnesses?: { harness?: string; source?: string | null; breakdown?: BreakdownLike | null; totalRequests?: number; requestsWithData?: number; sessions?: number; toolHeavyPct?: number | null }[];
-  workspaces?: { workspaceName?: string; label?: string; harnesses?: string[]; breakdown?: BreakdownLike }[];
+  sources?: { source?: string; label?: string; breakdown?: BreakdownLike; toolHeavyPct?: number | null; avgToolDefinitionTokens?: number | null }[];
+  workspaces?: { workspaceName?: string; label?: string; breakdown?: BreakdownLike }[];
   coverage?: { requestsWithData?: number; totalRequests?: number; sessionsWithData?: number; totalSessions?: number };
   toolHeavyThreshold?: number;
 }
@@ -555,7 +512,6 @@ export interface ContextCompositionData {
 export interface WorkspaceContextScore {
   workspaceId?: string;
   workspaceName?: string;
-  harness?: string;
   sessionCount?: number;
   requestsWithTokens?: number;
   avgPromptTokens?: number;
@@ -596,25 +552,9 @@ export interface CacheTotals {
   uncachedPct?: number | null;
 }
 
-export interface HarnessPromptCache {
-  harness?: string;
-  reporting?: string;
-  attribution?: boolean;
-  all?: CacheTotals | null;
-  cost?: { savedPct?: number; missCostPct?: number; ratedPct?: number } | null;
-  breaks?: number | null;
-  breaksPer100?: number | null;
-  totalRequests?: number;
-  requestsWithData?: number;
-  sessions?: number;
-  sessionsWithData?: number;
-}
-
 export interface PromptCacheData {
-  harnesses?: HarnessPromptCache[];
   attribution?: {
     label?: string;
-    harnesses?: string[];
     mainCalls?: number;
     breaks?: number;
     breaksPer100?: number;
@@ -623,10 +563,10 @@ export interface PromptCacheData {
     origins?: { origin?: string; tokens?: number; pct?: number }[];
     misses?: number;
   } | null;
-  returnsWithoutCacheData?: { label?: string; returns?: number; expiredReturns?: number } | null;
-  models?: { harness?: string; model?: string; calls?: number; hitPct?: number | null; writePct?: number | null; breaksPer100?: number | null; ttlSeconds?: number | null }[];
-  workspaces?: { workspaceName?: string; harness?: string; sessions?: number; calls?: number; hitPct?: number | null; breaks?: number | null; rebuiltTokens?: number | null; misses?: number; topCause?: string | null }[];
-  topSessions?: { sessionId?: string; date?: string; workspaceName?: string; harness?: string; reporting?: string; calls?: number; hitPct?: number | null; breaks?: number | null; rebuiltTokens?: number | null; misses?: number; topCause?: string | null }[];
+  returnsWithoutCacheData?: { returns?: number; expiredReturns?: number } | null;
+  models?: { model?: string; calls?: number; hitPct?: number | null; writePct?: number | null; breaksPer100?: number | null; ttlSeconds?: number | null }[];
+  workspaces?: { workspaceName?: string; sessions?: number; calls?: number; hitPct?: number | null; breaks?: number | null; rebuiltTokens?: number | null; misses?: number; topCause?: string | null }[];
+  topSessions?: { sessionId?: string; date?: string; workspaceName?: string; reporting?: string; calls?: number; hitPct?: number | null; breaks?: number | null; rebuiltTokens?: number | null; misses?: number; topCause?: string | null }[];
   tips?: string[];
   coverage?: { requestsWithData?: number; totalRequests?: number; sessionsWithData?: number; totalSessions?: number };
 }
@@ -634,7 +574,6 @@ export interface PromptCacheData {
 export interface TokenTypesSource {
   source?: string;
   label?: string;
-  harnesses?: string[];
   requests?: number;
   reasoning?: {
     basis?: string;
@@ -667,7 +606,6 @@ export interface TokenTypesSource {
 
 export interface TokenTypesData {
   sources?: TokenTypesSource[];
-  harnesses?: { harness?: string; source?: string | null; requests?: number; reports?: Record<string, string> }[];
   tips?: string[];
   coverage?: { requests?: number; requestsWithData?: number };
 }
@@ -700,7 +638,7 @@ export interface InsightsData {
   productionReview?: { reviewRatio?: number; totalAiLoc?: number; estimatedReviewedLoc?: number };
   sustainablePace?: { burnoutRisk?: string; alerts?: string[]; currentStreak?: number };
   promptMaturity?: { overallGrade?: string; score?: number; dimensions?: Record<string, number> };
-  migrationReadiness?: { primaryHarness?: string; readinessScore?: number; missingFeatures?: { feature?: string }[] };
+  migrationReadiness?: { readinessScore?: number; missingFeatures?: { feature?: string }[] };
 }
 
 export interface WorkTypeEntry {

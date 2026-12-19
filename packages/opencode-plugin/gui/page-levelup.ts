@@ -289,9 +289,7 @@ function sdlcTab(d: Partial<LevelUpData>): (UiNode | null)[] {
             statCard("Prompt maturity", insights.promptMaturity?.overallGrade || "Not reported", {
               sub: insights.promptMaturity?.score != null ? `Score ${Math.round(insights.promptMaturity.score)}` : undefined,
             }),
-            statCard("Migration readiness", insights.migrationReadiness?.readinessScore != null ? `${Math.round(insights.migrationReadiness.readinessScore)}/100` : "Not reported", {
-              sub: insights.migrationReadiness?.primaryHarness || undefined,
-            }),
+            statCard("Migration readiness", insights.migrationReadiness?.readinessScore != null ? `${Math.round(insights.migrationReadiness.readinessScore)}/100` : "Not reported"),
             statCard("Burnout risk", insights.sustainablePace?.burnoutRisk || "Not reported"),
           ]),
           intentRows.length > 0

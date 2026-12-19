@@ -125,12 +125,6 @@ export function formatActivity(analyzer: Analyzer, f?: DateFilter) {
     },
     activityTrend: trend(daily.values),
     sparkline: sparkline(daily.values),
-    harnessBreakdown: daily.byHarness.map(h => ({
-      harness: h.harness,
-      totalRequests: h.requests.reduce((a, b) => a + b, 0),
-      totalSessions: h.sessions.reduce((a, b) => a + b, 0),
-      totalLoc: h.loc.reduce((a, b) => a + b, 0),
-    })),
     recentDays: topN(
       [...cal.days].sort((a, b) => b.date.localeCompare(a.date)),
       7,
@@ -169,13 +163,6 @@ export function formatCredits(analyzer: Analyzer, f?: DateFilter) {
       totalRequests: coverage.totalRequests,
       countedRequests: coverage.countedRequests,
       missingPct: coverage.missingPct,
-      byHarness: coverage.byHarness.map(h => ({
-        harness: h.harness,
-        requests: h.requests,
-        countedRequests: h.countedRequests,
-        missingPct: h.missingPct,
-        source: h.source,
-      })),
     },
     topCostlyRequests: topN(credits.topRequests, 5).map(r => ({
       model: r.model,
@@ -404,32 +391,10 @@ export function formatWorkflows(analyzer: Analyzer, f?: DateFilter) {
       occurrences: c.occurrences,
       sessions: c.sessions,
       workspaces: c.workspaces.length,
-      harnesses: c.harnesses,
       cancelRate: Math.round(c.cancelRate * 1000) / 10,
       skillDraft: c.skillDraft.slice(0, 200),
     })),
     topWorkspaces: topN(wf.topWorkspaces, 5),
-  };
-}
-
-export function formatHarnessComparison(analyzer: Analyzer, f?: DateFilter) {
-  const comp = analyzer.getHarnessComparison(f);
-
-  return {
-    harnesses: comp.harnesses.map(h => ({
-      harness: h.harness,
-      sessions: h.sessions,
-      requests: h.requests,
-      avgRequestsPerSession: Math.round(h.avgRequestsPerSession * 10) / 10,
-      totalAiLoc: h.totalAiLoc,
-      avgResponseLength: Math.round(h.avgResponseLength),
-      topModels: topN(h.topModels, 3).map(m => `${m.name} (${m.count})`),
-      topTools: topN(h.topTools, 3).map(t => `${t.name} (${t.count})`),
-      cancelRate: Math.round(h.cancelRate * 1000) / 10,
-      activeDays: h.activeDays,
-      firstSeen: h.firstSeen,
-      lastSeen: h.lastSeen,
-    })),
   };
 }
 
@@ -444,7 +409,6 @@ export function formatSessions(
     return {
       sessionId: session.sessionId,
       workspaceName: session.workspaceName,
-      harness: session.harness,
       creationDate: session.creationDate,
       lastMessageDate: session.lastMessageDate,
       requestCount: session.requests.length,
@@ -576,34 +540,32 @@ function sum<T>(items: readonly T[], value: (item: T) => number): number {
   return items.reduce((total, item) => total + value(item), 0);
 }
 
-/** What fills the prompt, per harness — shares in percent of the prompt. */
+/** What fills the prompt — shares in percent of the prompt. */
 function formatComposition(composition: ContextCompositionData) {
+  const entry = composition.harnesses.find(h => h.breakdown !== null) ?? composition.harnesses[0];
   return {
     coverage: composition.coverage,
-    harnesses: composition.harnesses.map(h => ({
-      harness: h.harness,
-      reported: h.source !== null,
-      requestsWithData: h.requestsWithData,
-      totalRequests: h.totalRequests,
-      weighting: h.breakdown?.weighting,
-      avgPromptTokens: h.breakdown?.avgPromptTokens ?? null,
-      sharePct: h.breakdown ? Object.fromEntries(h.breakdown.slices.map(s => [s.category, s.pct])) : null,
-      toolHeavyPct: h.toolHeavyPct,
-      avgToolDefinitionTokens: h.avgToolDefinitionTokens,
-      maxAvailableTools: h.maxAvailableTools,
-    })),
+    reported: entry ? entry.source !== null : false,
+    requestsWithData: entry?.requestsWithData ?? 0,
+    totalRequests: entry?.totalRequests ?? 0,
+    weighting: entry?.breakdown?.weighting,
+    avgPromptTokens: entry?.breakdown?.avgPromptTokens ?? null,
+    sharePct: entry?.breakdown ? Object.fromEntries(entry.breakdown.slices.map(s => [s.category, s.pct])) : null,
+    toolHeavyPct: entry?.toolHeavyPct ?? null,
+    avgToolDefinitionTokens: entry?.avgToolDefinitionTokens ?? null,
+    maxAvailableTools: entry?.maxAvailableTools ?? null,
     topSystemSegments: composition.systemSegments.slice(0, 5),
   };
 }
 
-/** Prompt-cache efficiency per harness and, where logged, why the cache broke. Percentages, not amounts. */
+/** Prompt-cache efficiency and, where logged, why the cache broke. Percentages, not amounts. */
 export function formatPromptCache(data: PromptCacheData) {
+  const h = data.harnesses.find(entry => entry.requestsWithData > 0) ?? data.harnesses[0];
   const a = data.attribution;
   const r = data.returnsWithoutCacheData;
   return {
-    harnesses: data.harnesses.map(h => ({
-      harness: h.harness,
-      // Whether requests in range carried cache data; `granularity` is how the harness logs it when it does.
+    reporting: h ? {
+      // Whether requests in range carried cache data; `granularity` is how it is logged when it does.
       reported: h.requestsWithData > 0,
       granularity: h.reporting,
       hitPct: h.all?.hitPct ?? null,
@@ -614,9 +576,8 @@ export function formatPromptCache(data: PromptCacheData) {
       breaksPer100Calls: h.breaksPer100,
       requestsWithData: h.requestsWithData,
       totalRequests: h.totalRequests,
-    })),
+    } : null,
     cacheBreaks: a ? {
-      harnesses: a.label,
       breaks: a.breaks,
       per100Calls: a.breaksPer100,
       rebuiltTokens: a.rebuiltTokens,
@@ -628,11 +589,7 @@ export function formatPromptCache(data: PromptCacheData) {
       returnsAfterExpiry: { expired: a.idle.expiredReturns, of: a.idle.returns, notMeasured: a.idle.unmeasuredReturns },
       medianMinutesSinceCacheRefreshAtExpiry: a.idle.medianIdleMinutes,
     } : null,
-    // Copilot harnesses with no call in range that logged cache tokens: their breaks and misses are unknown, so they
-    // aren't in cacheBreaks, which covers only the harnesses it names. Prompts you sent there still returned to earlier
-    // calls, which can be outside the range.
     returnsWithoutCacheData: r ? {
-      harnesses: r.label,
       returnsAfterExpiry: { expired: r.expiredReturns, of: r.returns, notMeasured: r.unmeasuredReturns },
     } : null,
     tips: data.tips,
@@ -672,7 +629,6 @@ export function formatTokenTypes(data: TokenTypesData) {
         model: l.model, calls: l.calls, firstTokenP50Ms: l.ttftP50Ms, firstTokenP90Ms: l.ttftP90Ms, callP50Ms: l.durationP50Ms, callP90Ms: l.durationP90Ms,
       })) ?? null,
     })),
-    harnessesWithoutTokenTypes: data.harnesses.filter(h => h.source == null).map(h => h.harness),
     tips: data.tips,
   };
 }
