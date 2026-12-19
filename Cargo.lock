@@ -56,6 +56,13 @@ dependencies = [
 [[package]]
 name = "coach-sidecar"
 version = "0.1.0"
+dependencies = [
+ "coach-model",
+ "coach-parse",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "errno"
