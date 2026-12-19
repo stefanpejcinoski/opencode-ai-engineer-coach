@@ -14,7 +14,11 @@ export default Plugin.define({
     let emitProgress: (p: ProgressParams) => void = () => {};
     const handlers = createHandlers(client, (p) => emitProgress(p));
     const registration = await ctx.rpc.register(CoachRpc, handlers);
-    emitProgress = (p) => void registration.events.emit("progress", p);
+    emitProgress = (p) => {
+      registration.events.emit("progress", p).catch((error) => {
+        console.error("coach progress emit failed:", error);
+      });
+    };
     return () => client.dispose();
   },
 });

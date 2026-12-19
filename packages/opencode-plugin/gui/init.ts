@@ -1,14 +1,10 @@
 import plugin from "@opencode/plugin";
+import { createDashboardController } from "./controller";
 import { renderDashboard } from "./dashboard-view";
-import { rpcClient } from "./rpc";
 import {
   dashboardBusy,
-  dashboardReducer,
   defaultOpenTarget,
   initialDashboardState,
-  type DashboardState,
-  type DashboardStats,
-  type DashboardWorkspace,
 } from "./view-model";
 
 export default plugin.defineWindow((ctx) => {
@@ -18,40 +14,21 @@ export default plugin.defineWindow((ctx) => {
   const Sessions = ctx.GetService("Sessions");
 
   const signal = ctx.CreateSignal();
-  const rpc = rpcClient(Server);
-  let state: DashboardState = initialDashboardState(Server.IsLocal());
-  let inFlight = false;
+  const controller = createDashboardController({
+    server: Server,
+    isLocal: () => Server.IsLocal(),
+    spawn: (run) => {
+      task.spawn(run);
+    },
+    onChange: () => signal.Fire(),
+  });
 
-  function ensureLoaded(force = false): void {
-    if (inFlight || state.status === "remote-unsupported") return;
-    if (state.status === "loading" || (state.status === "ready" && !force)) return;
-
-    state = dashboardReducer(
-      state,
-      state.status === "error" ? { type: "retry" } : state.status === "ready" ? { type: "refresh" } : { type: "load" },
-    );
-    signal.Fire();
-
-    inFlight = true;
-    task.spawn(async () => {
-      try {
-        await rpc<{ sessions: number }>("sync", {});
-        const [stats, workspaces, harnesses] = await Promise.all([
-          rpc<DashboardStats>("getStats", {}),
-          rpc<DashboardWorkspace[]>("getWorkspaces", {}),
-          rpc<string[]>("getHarnesses", {}),
-        ]);
-        state = dashboardReducer(state, { type: "loaded", stats, workspaces, harnesses });
-      } catch (error) {
-        state = dashboardReducer(state, {
-          type: "failed",
-          error: error instanceof Error ? error.message : String(error),
-        });
-      } finally {
-        inFlight = false;
-        signal.Fire();
-      }
-    });
+  function renderSurface(view: View): UiNode {
+    if (!Server.IsLocal()) {
+      return renderDashboard(view, initialDashboardState(false), () => {});
+    }
+    controller.ensureLoaded();
+    return renderDashboard(view, controller.state(), () => controller.ensureLoaded(true));
   }
 
   function openDefault(): void {
@@ -65,10 +42,7 @@ export default plugin.defineWindow((ctx) => {
   ctx.AddPanel({
     id: "dashboard",
     title: "Coach",
-    render: (view, _props) => {
-      ensureLoaded();
-      return renderDashboard(view, state, () => ensureLoaded(true));
-    },
+    render: (view, _props) => renderSurface(view),
   });
 
   ctx.AddWindow({
@@ -78,10 +52,7 @@ export default plugin.defineWindow((ctx) => {
     height: 700,
     minWidth: 420,
     minHeight: 360,
-    render: (view) => {
-      ensureLoaded();
-      return renderDashboard(view, state, () => ensureLoaded(true));
-    },
+    render: (view) => renderSurface(view),
   });
 
   ctx.AddTitlebarItem({
@@ -90,7 +61,7 @@ export default plugin.defineWindow((ctx) => {
     show: () => ({
       label: "Coach",
       title: "AI Engineer Coach",
-      busy: dashboardBusy(state),
+      busy: Server.IsLocal() && dashboardBusy(controller.state()),
     }),
     run: () => openDefault(),
   });

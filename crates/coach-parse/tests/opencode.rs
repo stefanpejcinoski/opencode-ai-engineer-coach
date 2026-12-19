@@ -260,3 +260,210 @@ fn empty_directories_produce_no_sources_and_no_sessions() {
     fs::create_dir_all(xdg.path().join("opencode")).unwrap();
     assert!(discover_sources_from(dir.path(), Some(xdg.path()), None).is_empty());
 }
+
+#[test]
+fn legacy_rejects_traversal_absolute_and_non_ascii_ids_while_valid_sessions_parse() {
+    let root = tempfile::tempdir().unwrap();
+    let storage = root.path().join("opencode/storage");
+    let escaped_abs = root.path().join("escaped-abs");
+    write_file(
+        &escaped_abs.join("p.json"),
+        r#"{"id":"p","messageID":"absolute","type":"text","text":"ABSOLUTE"}"#,
+    );
+
+    write_file(
+        &storage.join("session/global/ses-ok.json"),
+        r#"{"id":"ses-ok","directory":"/work/ok","time":{"created":1000,"updated":3000}}"#,
+    );
+    write_file(
+        &storage.join("message/ses-ok/m-u1.json"),
+        r#"{"id":"m-u1","sessionID":"ses-ok","role":"user","time":{"created":1000}}"#,
+    );
+    write_file(
+        &storage.join("part/m-u1/p-u1.json"),
+        r#"{"id":"p-u1","messageID":"m-u1","type":"text","text":"Hello"}"#,
+    );
+    write_file(
+        &storage.join("message/ses-ok/m-a1.json"),
+        r#"{"id":"m-a1","sessionID":"ses-ok","role":"assistant","parentID":"m-u1","time":{"created":1500,"completed":2000}}"#,
+    );
+    write_file(
+        &storage.join("part/m-a1/p-a1.json"),
+        r#"{"id":"p-a1","messageID":"m-a1","type":"text","text":"Hi"}"#,
+    );
+
+    write_file(
+        &storage.join("message/ses-ok/evil-rel.json"),
+        r#"{"id":"../escaped","sessionID":"ses-ok","role":"user","time":{"created":1100}}"#,
+    );
+    write_file(
+        &storage.join("escaped/p.json"),
+        r#"{"id":"p","messageID":"../escaped","type":"text","text":"ESCAPED"}"#,
+    );
+
+    let abs_id = serde_json::to_string(escaped_abs.to_str().unwrap()).unwrap();
+    write_file(
+        &storage.join("message/ses-ok/evil-abs.json"),
+        &format!(r#"{{"id":{abs_id},"sessionID":"ses-ok","role":"user","time":{{"created":1200}}}}"#),
+    );
+    write_file(
+        &storage.join("message/ses-ok/evil-slash.json"),
+        r#"{"id":"/absolute","sessionID":"ses-ok","role":"user","time":{"created":1250}}"#,
+    );
+    write_file(
+        &storage.join("message/ses-ok/evil-unicode.json"),
+        r#"{"id":"m-ü","sessionID":"ses-ok","role":"user","time":{"created":1300}}"#,
+    );
+    write_file(
+        &storage.join("part/m-ü/p.json"),
+        r#"{"id":"p","messageID":"m-ü","type":"text","text":"UNICODE"}"#,
+    );
+
+    write_file(
+        &storage.join("session/global/evil-rel.json"),
+        r#"{"id":"../escaped-session","directory":"/work/evil","time":{"created":1000}}"#,
+    );
+    write_file(
+        &storage.join("session/global/evil-unicode.json"),
+        r#"{"id":"ses-ü","directory":"/work/evil","time":{"created":1000}}"#,
+    );
+    write_file(
+        &storage.join("message/ses-ü/m-u3.json"),
+        r#"{"id":"m-u3","sessionID":"ses-ü","role":"user","time":{"created":1000}}"#,
+    );
+    write_file(
+        &storage.join("part/m-u3/p.json"),
+        r#"{"id":"p","messageID":"m-u3","type":"text","text":"UNICODE SESSION"}"#,
+    );
+
+    let sessions = parse_source(&OpenCodeSource::LegacyStorage(storage)).unwrap();
+    assert_eq!(sessions.len(), 1);
+    let s = &sessions[0];
+    assert_eq!(s.session_id, "ses-ok");
+    assert_eq!(s.request_count, 1);
+    assert_eq!(s.requests[0].request_id, "m-u1");
+    assert_eq!(s.requests[0].message_text, "Hello");
+    assert_eq!(s.requests[0].response_text, "Hi");
+}
+
+#[test]
+fn sqlite_skips_traversal_absolute_and_non_ascii_message_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("opencode.db");
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE session (id TEXT PRIMARY KEY, project_id TEXT, directory TEXT, title TEXT, slug TEXT, time_created INTEGER, time_updated INTEGER);
+         CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
+         CREATE TABLE part (id TEXT PRIMARY KEY, session_id TEXT, message_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);",
+    )
+    .unwrap();
+    let add_session = |id: &str| {
+        conn.execute(
+            "INSERT INTO session (id, project_id, directory, title, slug, time_created, time_updated) VALUES (?1, 'p', '/work/x', 'X', 'x', 1000, 2000)",
+            [id],
+        )
+        .unwrap();
+    };
+    let add_message = |id: &str, sid: &str, ts: i64, data: &str| {
+        conn.execute(
+            "INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?1, ?2, ?3, ?3, ?4)",
+            rusqlite::params![id, sid, ts, data],
+        )
+        .unwrap();
+    };
+    let add_part = |id: &str, sid: &str, mid: &str, data: &str| {
+        conn.execute(
+            "INSERT INTO part (id, session_id, message_id, time_created, time_updated, data) VALUES (?1, ?2, ?3, 1000, 1000, ?4)",
+            rusqlite::params![id, sid, mid, data],
+        )
+        .unwrap();
+    };
+
+    add_session("ses-ok");
+    add_message("m-u1", "ses-ok", 1000, r#"{"role":"user","time":{"created":1000}}"#);
+    add_part("p-u1", "ses-ok", "m-u1", r#"{"type":"text","text":"Hello"}"#);
+    add_message("m-a1", "ses-ok", 1500, r#"{"role":"assistant","parentID":"m-u1","time":{"created":1500,"completed":1500}}"#);
+    add_part("p-a1", "ses-ok", "m-a1", r#"{"type":"text","text":"Hi"}"#);
+
+    add_message("../escape", "ses-ok", 1100, r#"{"role":"user","time":{"created":1100}}"#);
+    add_part("p-bad1", "ses-ok", "../escape", r#"{"type":"text","text":"ESCAPED"}"#);
+    add_message("/absolute", "ses-ok", 1200, r#"{"role":"user","time":{"created":1200}}"#);
+    add_message("m-ü", "ses-ok", 1300, r#"{"role":"user","time":{"created":1300}}"#);
+    add_part("p-bad2", "ses-ok", "m-ü", r#"{"type":"text","text":"UNICODE"}"#);
+    drop(conn);
+
+    let sessions = parse_source(&OpenCodeSource::Sqlite(db_path)).unwrap();
+    assert_eq!(sessions.len(), 1);
+    let s = &sessions[0];
+    assert_eq!(s.session_id, "ses-ok");
+    assert_eq!(s.request_count, 1);
+    assert_eq!(s.requests[0].request_id, "m-u1");
+    assert_eq!(s.requests[0].message_text, "Hello");
+    assert_eq!(s.requests[0].response_text, "Hi");
+}
+
+#[test]
+fn legacy_links_assistant_replies_without_valid_parent_to_preceding_user() {
+    let root = tempfile::tempdir().unwrap();
+    let storage = root.path().join("opencode/storage");
+    write_file(
+        &storage.join("session/global/ses-link.json"),
+        r#"{"id":"ses-link","directory":"/work/link","time":{"created":1000,"updated":2500}}"#,
+    );
+    write_file(
+        &storage.join("message/ses-link/m-u1.json"),
+        r#"{"id":"m-u1","sessionID":"ses-link","role":"user","time":{"created":1000}}"#,
+    );
+    write_file(
+        &storage.join("part/m-u1/p-u1.json"),
+        r#"{"id":"p-u1","messageID":"m-u1","type":"text","text":"First prompt"}"#,
+    );
+    write_file(
+        &storage.join("message/ses-link/m-a1.json"),
+        r#"{"id":"m-a1","sessionID":"ses-link","role":"assistant","time":{"created":1100,"completed":1200}}"#,
+    );
+    write_file(
+        &storage.join("part/m-a1/p-a1.json"),
+        r#"{"id":"p-a1","messageID":"m-a1","type":"text","text":"First answer"}"#,
+    );
+    write_file(
+        &storage.join("message/ses-link/m-u2.json"),
+        r#"{"id":"m-u2","sessionID":"ses-link","role":"user","time":{"created":2000}}"#,
+    );
+    write_file(
+        &storage.join("part/m-u2/p-u2.json"),
+        r#"{"id":"p-u2","messageID":"m-u2","type":"text","text":"Second prompt"}"#,
+    );
+    write_file(
+        &storage.join("message/ses-link/m-a2.json"),
+        r#"{"id":"m-a2","sessionID":"ses-link","role":"assistant","parentID":"missing-user","time":{"created":2100,"completed":2200}}"#,
+    );
+    write_file(
+        &storage.join("part/m-a2/p-a2.json"),
+        r#"{"id":"p-a2","messageID":"m-a2","type":"text","text":"Second answer"}"#,
+    );
+
+    let sessions = parse_source(&OpenCodeSource::LegacyStorage(storage)).unwrap();
+    assert_eq!(sessions.len(), 1);
+    let s = &sessions[0];
+    assert_eq!(s.session_id, "ses-link");
+    assert_eq!(s.request_count, 2);
+    assert_eq!(s.requests[0].request_id, "m-u1");
+    assert_eq!(s.requests[0].response_text, "First answer");
+    assert_eq!(s.requests[1].request_id, "m-u2");
+    assert_eq!(s.requests[1].response_text, "Second answer");
+}
+
+#[test]
+fn parse_all_skips_corrupt_sqlite_database_and_keeps_other_sources() {
+    let root = tempfile::tempdir().unwrap();
+    let corrupt = root.path().join("opencode.db");
+    fs::write(&corrupt, b"not a sqlite database").unwrap();
+
+    let sessions = parse_all(&[
+        OpenCodeSource::Sqlite(corrupt),
+        OpenCodeSource::LegacyStorage(fixture_path("storage")),
+    ]);
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].session_id, "ses-b");
+}

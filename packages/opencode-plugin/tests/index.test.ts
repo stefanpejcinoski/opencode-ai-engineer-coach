@@ -52,4 +52,25 @@ describe("server plugin", () => {
     if (typeof cleanup === "function") cleanup();
     expect(mocks.dispose).toHaveBeenCalledTimes(1);
   });
+
+  it("logs progress emit failures instead of leaving an unhandled rejection", async () => {
+    const error = new Error("emit failed");
+    const emit = vi.fn(async () => {
+      throw error;
+    });
+    const register = vi.fn(async () => ({ events: { emit } }));
+    const ctx = { rpc: { register } } as unknown as Parameters<typeof plugin.setup>[0];
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      const cleanup = await plugin.setup(ctx);
+      mocks.notify("progress", { phase: 1, pct: 10, detail: "Starting" });
+      await vi.waitFor(() => {
+        expect(errorSpy).toHaveBeenCalledWith("coach progress emit failed:", error);
+      });
+      if (typeof cleanup === "function") cleanup();
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
 });

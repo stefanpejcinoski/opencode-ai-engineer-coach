@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-static SESSION_ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\w-]+$").unwrap());
+static ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_-]+$").unwrap());
 static DB_NAME_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^opencode(?:-[A-Za-z0-9._-]+)?\.db$").unwrap());
 
@@ -203,8 +203,8 @@ pub fn parse_all(sources: &[OpenCodeSource]) -> Vec<Session> {
         .collect()
 }
 
-fn is_valid_session_id(id: &str) -> bool {
-    !id.is_empty() && SESSION_ID_RE.is_match(id)
+fn is_valid_id(id: &str) -> bool {
+    !id.is_empty() && ID_RE.is_match(id)
 }
 
 fn parse_sqlite(path: &Path) -> Result<Vec<Session>, ParseError> {
@@ -273,6 +273,9 @@ fn parse_sqlite(path: &Path) -> Result<Vec<Session>, ParseError> {
             let (Some(id), Some(session_id), Some(data)) = (id, session_id, data) else {
                 continue;
             };
+            if !is_valid_id(&id) || !is_valid_id(&session_id) {
+                continue;
+            }
             let Some(mut message) = serde_json::from_str::<RawMessage>(&data).ok() else {
                 continue;
             };
@@ -308,7 +311,7 @@ fn parse_sqlite(path: &Path) -> Result<Vec<Session>, ParseError> {
             else {
                 continue;
             };
-            if message_id.is_empty() {
+            if !is_valid_id(&session_id) || !is_valid_id(&message_id) {
                 continue;
             }
             let Some(part) = serde_json::from_str::<RawPart>(&data).ok() else {
@@ -325,7 +328,7 @@ fn parse_sqlite(path: &Path) -> Result<Vec<Session>, ParseError> {
 
     let mut sessions = Vec::new();
     for (id, directory, title, slug, created, updated) in session_rows {
-        if !is_valid_session_id(&id) {
+        if !is_valid_id(&id) {
             continue;
         }
         let raw_session = RawSession {
@@ -348,13 +351,13 @@ fn parse_legacy(storage_dir: &Path) -> Vec<Session> {
     let raw_sessions = read_all_json_in_dir::<RawSession>(&storage_dir.join("session").join("global"));
     let mut sessions = Vec::new();
     for raw_session in raw_sessions {
-        if !is_valid_session_id(&raw_session.id) {
+        if !is_valid_id(&raw_session.id) {
             continue;
         }
         let messages: Vec<RawMessage> =
             read_all_json_in_dir::<RawMessage>(&storage_dir.join("message").join(&raw_session.id))
                 .into_iter()
-                .filter(|m| !m.id.is_empty())
+                .filter(|m| is_valid_id(&m.id))
                 .collect();
         let mut parts_by_msg: HashMap<String, Vec<RawPart>> = HashMap::new();
         for message in &messages {

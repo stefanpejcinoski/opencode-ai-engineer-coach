@@ -11,7 +11,7 @@
     "build:sidecar": "node scripts/build-sidecar.mjs",
     "smoke": "node scripts/smoke-sidecar.mjs",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p gui/tsconfig.json"
   },
   "dependencies": {
     "@opencode/plugin": "^2.6.4"
