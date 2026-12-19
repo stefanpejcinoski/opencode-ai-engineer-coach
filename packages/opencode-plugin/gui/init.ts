@@ -1,34 +1,59 @@
 import plugin from "@opencode/plugin";
-import { createDashboardController } from "./controller";
-import { renderDashboard } from "./dashboard-view";
-import {
-  dashboardBusy,
-  defaultOpenTarget,
-  initialDashboardState,
-} from "./view-model";
+import { createCoachApp, type AppEditors } from "./app";
+import { coachBusy } from "./app-model";
+import { rpcClient } from "./rpc";
+import { createCoachController } from "./shell-controller";
+import { defaultOpenTarget } from "./view-model";
 
 export default plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server");
   const Layout = ctx.GetService("Layout");
   const Windows = ctx.GetService("Windows");
   const Sessions = ctx.GetService("Sessions");
+  const System = ctx.GetService("System");
 
   const signal = ctx.CreateSignal();
-  const controller = createDashboardController({
+  const bump = () => {
+    signal.Fire();
+  };
+  const spawn = (run: () => Promise<void>) => {
+    task.spawn(run);
+  };
+
+  const controller = createCoachController({
     server: Server,
     isLocal: () => Server.IsLocal(),
-    spawn: (run) => {
-      task.spawn(run);
-    },
-    onChange: () => signal.Fire(),
+    spawn,
+    onChange: bump,
+  });
+
+  const editors: AppEditors = {
+    ruleSearch: ctx.CreateEditor(""),
+    ruleSource: ctx.CreateEditor(""),
+    ruleNl: ctx.CreateEditor(""),
+    playgroundExpr: ctx.CreateEditor(""),
+    playgroundNl: ctx.CreateEditor(""),
+    explorerSearch: ctx.CreateEditor(""),
+  };
+  for (const editor of Object.values(editors)) {
+    editor.Changed.Connect(() => bump());
+  }
+
+  const app = createCoachApp({
+    controller,
+    editors,
+    spawn,
+    rpc: rpcClient(Server),
+    onChange: bump,
+    system: System,
   });
 
   function renderSurface(view: View): UiNode {
     if (!Server.IsLocal()) {
-      return renderDashboard(view, initialDashboardState(false), () => {});
+      return app.render(view, true);
     }
     controller.ensureLoaded();
-    return renderDashboard(view, controller.state(), () => controller.ensureLoaded(true));
+    return app.render(view);
   }
 
   function openDefault(): void {
@@ -48,10 +73,10 @@ export default plugin.defineWindow((ctx) => {
   ctx.AddWindow({
     id: "dashboard-window",
     title: "AI Engineer Coach",
-    width: 960,
-    height: 700,
-    minWidth: 420,
-    minHeight: 360,
+    width: 1200,
+    height: 820,
+    minWidth: 720,
+    minHeight: 480,
     render: (view) => renderSurface(view),
   });
 
@@ -61,7 +86,7 @@ export default plugin.defineWindow((ctx) => {
     show: () => ({
       label: "Coach",
       title: "AI Engineer Coach",
-      busy: Server.IsLocal() && dashboardBusy(controller.state()),
+      busy: Server.IsLocal() && coachBusy(controller.state()),
     }),
     run: () => openDefault(),
   });
