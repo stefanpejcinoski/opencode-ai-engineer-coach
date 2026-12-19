@@ -127,8 +127,14 @@ export function dataTable(
     };
   }
   if (opts?.selectedKey) props.selectedKey = opts.selectedKey;
-  if (opts?.maxHeight) props.maxH = opts.maxHeight;
-  return ui.table(props);
+  const table = ui.table(props);
+  if (opts?.maxHeight) {
+    // ui.table rows overflow a maxH box instead of clipping; use a fixed-height scroll viewport.
+    const rowHeight = props.compact === false ? 32 : 26;
+    const height = Math.min(opts.maxHeight, rowHeight * (rows.length + 1));
+    return ui.col({ h: height, scrollY: true, minH: 0 }, [table]);
+  }
+  return table;
 }
 
 export function bulletList(items: string[] | undefined, emptyMessage?: string): UiNode {

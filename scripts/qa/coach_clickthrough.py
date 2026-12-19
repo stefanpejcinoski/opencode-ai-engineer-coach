@@ -351,6 +351,7 @@ def main() -> int:
             if args.no_snapshots:
                 return
             path = out_dir / f"{name}.png"
+            path.unlink(missing_ok=True)  # Rune snap does not overwrite existing files
             result = client.call(
                 "snap", {"window": coach_window, "path": str(path)}, timeout=30
             )
@@ -489,8 +490,45 @@ def main() -> int:
             raise QaError("Data Explorer still lists harness field")
         if any("Harness" in t for t in texts(elements)):
             raise QaError("Data Explorer contains harness label")
-        checks.append("data explorer hides harness field")
+        # Selecting a row must not let capped tables overflow into Distribution/other sections.
+        click_key(client, coach_window, "row-requestId-0")
+        elements = wait_tree(
+            client,
+            coach_window,
+            lambda els: any("Open in Playground" in t for t in texts(els)),
+            "data explorer selection detail",
+        )
+        assert_no_harness(elements, "data explorer selected field")
+        clipped_tables: list[tuple[float, dict]] = []
+        for table in [el for el in elements if el.get("role") == "table"]:
+            ancestors = [
+                el
+                for el in elements
+                if el.get("clips")
+                and table.get("path", "").startswith(f"{el.get('path')}/")
+            ]
+            if ancestors:
+                nearest = max(ancestors, key=lambda el: len(el.get("path", "")))
+                clipped_tables.append((nearest["rect"][1] + nearest["rect"][3], nearest))
+        if len(clipped_tables) < 2:
+            raise QaError("Data Explorer field tables are not clipped/scrollable")
+        distribution = next(
+            (el for el in elements if el.get("text") == "Distribution"), None
+        )
+        if distribution is None:
+            raise QaError("Data Explorer Distribution heading not found")
+        visible_tables_bottom = max(
+            el["rect"][1] + el["rect"][3]
+            for el in elements
+            if el.get("clips") and el.get("role") == "group" and el["rect"][3] <= 320
+        )
+        if distribution["rect"][1] < visible_tables_bottom:
+            raise QaError(
+                "Data Explorer overflow: Distribution heading overlaps clipped field tables"
+            )
+        checks.append("data explorer hides harness field and selection has no overlap")
         snap("10-data-explorer")
+        snap("10-data-explorer-selected")
 
         nav("skills")
         wait_page(

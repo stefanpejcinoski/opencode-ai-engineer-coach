@@ -70,7 +70,8 @@ inspection of the shell, but not for plugin data pages.
 - Dashboard real-data load, Timeline, Coding Moments, Output, Patterns, Curiosity, Anti-Patterns
 - Rules list, rule detail view, live Test Rule (example: `Flagged 5 / 74 · 7%`)
 - Rule Playground field reference (39 fields, no `harness` field)
-- Data Explorer (no `harness` field)
+- Data Explorer (no `harness` field; selects a field and checks the capped field tables
+  clip/scroll without overlapping Distribution)
 - Skill Finder
 - Context Health tabs: Context Quality, Context Management, Prompt Cache, Token Types
 - Level Up tabs: Learning, Achievements, Agentic SDLC, Share
