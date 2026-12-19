@@ -106,6 +106,12 @@ Package check:
 npm pack --dry-run   # includes src/, gui/, LICENSE, NOTICE, THIRD_PARTY_NOTICES.md
 ```
 
+Interactive GUI click-through:
+
+```bash
+python3 scripts/qa/coach_clickthrough.py   # see docs/qa/interactive-click-through.md
+```
+
 No build step is required: OpenCode loads the TypeScript server and GUI parts directly.
 
 ### Repository layout
@@ -123,7 +129,8 @@ packages/opencode-plugin/
 ├── gui/                  # Native OpenCode Desktop GUI (13 pages)
 ├── fixtures/             # Test fixtures (repository root)
 ├── prd/                  # Reverse-engineered product requirements
-└── docs/                 # Design doc and historical plan
+├── scripts/qa/           # Interactive Desktop GUI click-through script
+└── docs/                 # Design doc, historical plan, and QA guide
 ```
 
 ### Architecture
@@ -149,8 +156,10 @@ All data stays local. Session files are opened read-only. Rule saves write only 
   is not wired yet (built-in rules are always loaded).
 - Rule coverage heatmap, threshold sliders, Context Health session drilldowns, and SDLC MCP/repo
   scans are not implemented.
-- Interactive click-through testing of the native GUI in OpenCode Desktop has not been performed yet;
-  server RPC, tools, tests, and typechecking are verified.
+- Automated GUI click-through covers the detached dashboard window, all pages/tabs, rule test,
+  playground/explorer field hiding, Sync, and harness-free UI. The side-panel session path,
+  workspace/range filter interaction, rule save, approval dialog, and live chat tools remain on the
+  manual checklist in `docs/qa/interactive-click-through.md`.
 
 ## Privacy, license, and attribution
 

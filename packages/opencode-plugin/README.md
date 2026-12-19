@@ -76,9 +76,11 @@ re-read OpenCode logs after new sessions.
 - Live OpenCode server RPC verified against the local OpenCode V2 database (session/request counts,
   dashboard bundles, anti-patterns, context health, summary export) and the 12 Coach tools appeared
   in the session tool catalog.
-- The native GUI host rendering (panel/window lifecycle, click-through flows in the real Desktop
-  window) is covered by mocked tests and static typechecking; interactive Desktop click-through
-  verification has not been performed yet.
+- Interactive GUI click-through is scripted with `python3 scripts/qa/coach_clickthrough.py`
+  (drives the real Desktop window through Rune's inspect socket, checks all pages/tabs and
+  harness-free UI, saves snapshots + report). See
+  [`docs/qa/interactive-click-through.md`](../../docs/qa/interactive-click-through.md) for the
+  automated run and the manual checklist (side-panel path, filters, rule save, chat tools).
 
 ## Privacy and safety
 
