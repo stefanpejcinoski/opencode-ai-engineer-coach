@@ -37,7 +37,7 @@ describe("createHandlers", () => {
 
     expect(fake.request.mock.calls).toEqual([
       ["initialize", {}],
-      ["sync", {}],
+      ["sync", {}, 300_000],
       ["getStats", {}],
       ["getWorkspaces", {}],
       ["getHarnesses", {}],

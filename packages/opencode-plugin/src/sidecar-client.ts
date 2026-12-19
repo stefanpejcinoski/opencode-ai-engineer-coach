@@ -56,7 +56,8 @@ export class SidecarClient {
     this.child = child;
 
     const failPending = (message: string) => {
-      if (this.child === child) this.child = undefined;
+      if (this.child !== child) return;
+      this.child = undefined;
       this.buffer = "";
       for (const [id, pending] of this.pending) {
         clearTimeout(pending.timer);
@@ -66,9 +67,13 @@ export class SidecarClient {
     };
 
     child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => this.onStdout(chunk));
+    child.stdout.on("data", (chunk: string) => {
+      if (this.child === child) this.onStdout(chunk);
+    });
     child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk: string) => console.error(chunk.replace(/\n$/, "")));
+    child.stderr.on("data", (chunk: string) => {
+      if (this.child === child) console.error(chunk.replace(/\n$/, ""));
+    });
     child.stdin.on("error", (error) => failPending(`sidecar stdin error: ${error.message}`));
     child.on("error", (error) => failPending(`sidecar error: ${error.message}`));
     child.on("exit", (code, signal) =>
@@ -76,7 +81,7 @@ export class SidecarClient {
     );
   }
 
-  request<T>(method: string, params?: unknown): Promise<T> {
+  request<T>(method: string, params?: unknown, timeoutMs = this.requestTimeoutMs): Promise<T> {
     if (this.disposed) return Promise.reject(new Error("sidecar client disposed"));
     this.start();
     const child = this.child;
@@ -91,8 +96,8 @@ export class SidecarClient {
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`sidecar request ${method} timeout after ${this.requestTimeoutMs}ms`));
-      }, this.requestTimeoutMs);
+        reject(new Error(`sidecar request ${method} timeout after ${timeoutMs}ms`));
+      }, timeoutMs);
       this.pending.set(id, {
         resolve: resolve as (value: unknown) => void,
         reject,

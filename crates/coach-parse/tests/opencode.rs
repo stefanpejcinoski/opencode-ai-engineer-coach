@@ -91,6 +91,35 @@ fn parses_legacy_fixture_and_missing_cache_stays_none() {
 }
 
 #[test]
+fn parses_v2_sqlite_fixture() {
+    let src = OpenCodeSource::Sqlite(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/opencode-v2/opencode.db"),
+    );
+    let sessions = parse_source(&src).unwrap();
+    assert_eq!(sessions.len(), 1);
+    let s = &sessions[0];
+    assert_eq!(s.session_id, "ses-v2");
+    assert_eq!(s.workspace_id, "opencode-ses-v2");
+    assert_eq!(s.workspace_name, "gamma");
+    assert_eq!(s.request_count, 1);
+    let r = &s.requests[0];
+    assert_eq!(r.request_id, "m-v2u");
+    assert_eq!(r.message_text, "V2 prompt");
+    assert_eq!(r.response_text, "V2 answer");
+    assert_eq!(r.model_id, "gpt-5.4-mini");
+    assert_eq!(r.agent_name, "build");
+    assert_eq!(r.agent_mode, "build");
+    assert_eq!(
+        (r.prompt_tokens, r.completion_tokens, r.cache_read_tokens, r.cache_write_tokens),
+        (Some(14), Some(5), Some(3), Some(1))
+    );
+    assert_eq!(r.timestamp, Some(1767225800000));
+    assert_eq!(s.creation_date, Some(1767225800000));
+    assert_eq!(s.last_message_date, Some(1767225820000));
+}
+
+#[test]
 fn parses_both_fixture_sources() {
     let sqlite = OpenCodeSource::Sqlite(fixture_path("opencode.db"));
     let legacy = OpenCodeSource::LegacyStorage(fixture_path("storage"));

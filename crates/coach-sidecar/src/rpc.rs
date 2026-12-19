@@ -1,5 +1,5 @@
 use coach_model::{Session, StatsResult, WorkspaceInfo};
-use coach_parse::{discover_sources, parse_all};
+use coach_parse::{discover_sources_with_errors, parse_all_with_errors};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -138,13 +138,36 @@ pub fn handle_request(
             "sidecarVersion": env!("CARGO_PKG_VERSION"),
         })),
         "sync" => {
-            let sources = discover_sources();
+            let (sources, mut errors) = discover_sources_with_errors();
             notify(ProgressParams {
                 phase: 0,
                 pct: 0,
                 detail: "Discovering OpenCode data".into(),
             });
-            state.sessions = parse_all(&sources);
+            let (sessions, parse_errors) = parse_all_with_errors(&sources);
+            let all_sources_failed = if sources.is_empty() {
+                !errors.is_empty()
+            } else {
+                parse_errors.len() == sources.len()
+            };
+            errors.extend(parse_errors);
+            for error in &errors {
+                eprintln!(
+                    "{}",
+                    json!({ "level": "warn", "event": "parse_error", "message": error.0 })
+                );
+            }
+            if all_sources_failed {
+                let message = errors
+                    .first()
+                    .map(|error| format!("Failed to read OpenCode data: {}", error.0))
+                    .unwrap_or_else(|| "Failed to read OpenCode data".into());
+                return Err(RpcError {
+                    code: -32603,
+                    message,
+                });
+            }
+            state.sessions = sessions;
             notify(ProgressParams {
                 phase: 5,
                 pct: 100,
@@ -262,28 +285,8 @@ mod tests {
     }
 
     #[test]
-    fn sync_emits_progress_and_initialize_reports_protocol() {
+    fn initialize_reports_protocol_version() {
         let mut state = ServerState::default();
-        let mut events = Vec::new();
-        let mut notify = |p: ProgressParams| events.push(p);
-        let result = handle_request(&mut state, "sync", Some(json!({})), &mut notify).unwrap();
-        assert_eq!(
-            events,
-            vec![
-                ProgressParams {
-                    phase: 0,
-                    pct: 0,
-                    detail: "Discovering OpenCode data".into(),
-                },
-                ProgressParams {
-                    phase: 5,
-                    pct: 100,
-                    detail: "Ready".into(),
-                },
-            ]
-        );
-        assert!(result["sessions"].is_u64());
-
         let mut noop = |_| {};
         let init = handle_request(&mut state, "initialize", None, &mut noop).unwrap();
         assert_eq!(

@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -65,6 +67,44 @@ describe("SidecarClient", () => {
   it("rejects after timeout", async () => {
     const client = startClient(200);
     await expect(client.request("hang")).rejects.toThrow(/timeout/i);
+  });
+
+  it("allows a per-request timeout override", async () => {
+    const client = startClient(1000);
+    await expect(client.request("hang", undefined, 50)).rejects.toThrow(/timeout after 50ms/);
+  });
+
+  it("ignores late events from an old child after a retry spawns a new one", async () => {
+    const makeChild = () => {
+      const child = new EventEmitter() as EventEmitter & {
+        stdout: PassThrough;
+        stderr: PassThrough;
+        stdin: PassThrough;
+        kill: () => boolean;
+      };
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      child.stdin = new PassThrough();
+      child.kill = () => true;
+      return child;
+    };
+    const first = makeChild();
+    const second = makeChild();
+    const children = [first, second];
+    const spawnFn = (() => children.shift()!) as unknown as typeof spawn;
+    const client = new SidecarClient({ binPath: "fake", requestTimeoutMs: 1000 }, spawnFn);
+    clients.push(client);
+
+    const one = client.request("one");
+    const oneRejected = expect(one).rejects.toThrow("sidecar stdin error: boom");
+    first.stdin.emit("error", new Error("boom"));
+    await oneRejected;
+
+    const two = client.request<{ ok: boolean }>("two");
+    first.emit("exit", 1, null);
+    first.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: 2, result: { ok: false } }) + "\n");
+    second.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: 2, result: { ok: true } }) + "\n");
+    await expect(two).resolves.toEqual({ ok: true });
   });
 
   it("rejects pending requests when the child exits", async () => {

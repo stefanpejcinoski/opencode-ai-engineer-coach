@@ -177,6 +177,50 @@ fn unknown_method_and_bad_params_return_jsonrpc_errors() {
 }
 
 #[test]
+fn corrupt_only_database_returns_parse_error_and_no_ready_progress() {
+    let xdg = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    fs::create_dir_all(xdg.path().join("opencode")).unwrap();
+    fs::write(xdg.path().join("opencode/opencode.db"), b"not a sqlite database").unwrap();
+    let requests = vec![
+        json!({"jsonrpc":"2.0","id":1,"method":"sync","params":{}}).to_string(),
+        json!({"jsonrpc":"2.0","id":2,"method":"getStats","params":{}}).to_string(),
+    ];
+    let run = run_sidecar(xdg.path(), home.path(), &requests);
+    assert_structured_stderr(&run.stderr);
+    assert!(
+        run.stderr.lines().any(|line| {
+            serde_json::from_str::<Value>(line)
+                .map(|v| v["event"] == "parse_error")
+                .unwrap_or(false)
+        }),
+        "expected parse_error log in stderr: {}",
+        run.stderr
+    );
+    let sync = response(&run.stdout, 1);
+    assert_eq!(sync["error"]["code"], -32603);
+    assert!(
+        sync["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Failed to read OpenCode data:"),
+        "unexpected error message: {sync}"
+    );
+    assert!(
+        !run.stdout.iter().any(|m| {
+            m.get("method").and_then(Value::as_str) == Some("progress")
+                && m["params"]["phase"] == 5
+        }),
+        "should not report Ready after a failed sync: {:?}",
+        run.stdout
+    );
+    assert_eq!(
+        response(&run.stdout, 2)["result"],
+        json!({"totalSessions": 0, "totalWorkspaces": 0, "totalRequests": 0})
+    );
+}
+
+#[test]
 fn empty_data_returns_zero_stats_without_errors() {
     let xdg = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();

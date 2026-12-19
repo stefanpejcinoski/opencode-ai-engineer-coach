@@ -44,7 +44,7 @@ describe("server plugin", () => {
     expect(mocks.onNotification).toHaveBeenCalledTimes(1);
 
     await (handlers as { sync: () => Promise<unknown> }).sync();
-    expect(mocks.request).toHaveBeenCalledWith("sync", {});
+    expect(mocks.request).toHaveBeenCalledWith("sync", {}, 300_000);
 
     mocks.notify("progress", { phase: 1, pct: 50, detail: "Halfway" });
     expect(emit).toHaveBeenCalledWith("progress", { phase: 1, pct: 50, detail: "Halfway" });

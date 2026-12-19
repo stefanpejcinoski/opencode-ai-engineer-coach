@@ -123,4 +123,60 @@ writeJson(path.join(storageDir, 'part', 'm-a2', 'p-a2.json'), {
   text: 'Legacy answer',
 });
 
-console.log(`Wrote ${path.relative(root, dbPath)} and ${path.relative(root, storageDir)}/`);
+const v2Dir = path.join(root, 'fixtures', 'opencode-v2');
+const v2Path = path.join(v2Dir, 'opencode.db');
+fs.rmSync(v2Dir, { recursive: true, force: true });
+fs.mkdirSync(v2Dir, { recursive: true });
+const v2 = new DatabaseSync(v2Path);
+v2.exec(`
+  CREATE TABLE session_v2 (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, workspace_id TEXT, parent_id TEXT,
+    slug TEXT NOT NULL, directory TEXT NOT NULL, title TEXT, agent TEXT, model TEXT,
+    time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL
+  );
+  CREATE TABLE session_message (
+    id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, seq INTEGER NOT NULL,
+    time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL
+  );
+  CREATE TABLE session_part (
+    message_id TEXT NOT NULL, session_id TEXT NOT NULL, ordinal INTEGER NOT NULL,
+    type TEXT NOT NULL, call_id TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+    data TEXT NOT NULL, PRIMARY KEY (message_id, ordinal)
+  );
+`);
+v2.prepare(
+  'INSERT INTO session_v2 (id, project_id, workspace_id, parent_id, slug, directory, title, time_created, time_updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+).run('ses-v2', 'proj-v2', null, null, 'v2-task', '/work/gamma', 'V2 task', 1767225800000, 1767225820000);
+v2.prepare(
+  'INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?, ?)',
+).run(
+  'm-v2u', 'ses-v2', 'user', 1, 1767225800000, 1767225800001,
+  JSON.stringify({
+    metadata: { agent: 'build', model: { providerID: 'opencode-go', modelID: 'gpt-5.4-mini' } },
+    time: { created: 1767225800000 },
+    text: 'V2 prompt',
+  }),
+);
+v2.prepare(
+  'INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?, ?)',
+).run(
+  'm-v2a', 'ses-v2', 'assistant', 2, 1767225810000, 1767225820000,
+  JSON.stringify({
+    time: { created: 1767225810000, completed: 1767225820000 },
+    agent: 'build',
+    model: { id: 'gpt-5.4-mini', providerID: 'opencode-go' },
+    tokens: { input: 10, output: 5, reasoning: 2, cache: { read: 3, write: 1 } },
+    finish: 'stop',
+  }),
+);
+v2.prepare(
+  'INSERT INTO session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+).run(
+  'm-v2a', 'ses-v2', 0, 'text', null, 1767225810000, 1767225810001,
+  JSON.stringify({ type: 'text', text: 'V2 answer' }),
+);
+v2.close();
+
+console.log(
+  `Wrote ${path.relative(root, dbPath)}, ${path.relative(root, storageDir)}/, and ${path.relative(root, v2Path)}`,
+);

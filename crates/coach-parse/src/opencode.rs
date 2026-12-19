@@ -112,6 +112,36 @@ struct RawPart {
     text: Option<String>,
 }
 
+#[derive(Debug, Default, Clone, Deserialize)]
+struct RawV2Model {
+    #[serde(default, rename = "id")]
+    id: Option<String>,
+    #[serde(default, rename = "modelID")]
+    model_id: Option<String>,
+}
+
+#[derive(Debug, Default, Clone, Deserialize)]
+struct RawV2Metadata {
+    #[serde(default)]
+    agent: Option<String>,
+}
+
+#[derive(Debug, Default, Clone, Deserialize)]
+struct RawV2MessageData {
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    time: Option<RawTime>,
+    #[serde(default)]
+    agent: Option<String>,
+    #[serde(default)]
+    model: Option<RawV2Model>,
+    #[serde(default)]
+    metadata: Option<RawV2Metadata>,
+    #[serde(default)]
+    tokens: Option<RawTokens>,
+}
+
 #[derive(Default)]
 struct TokenTotals {
     prompt: u64,
@@ -122,8 +152,13 @@ struct TokenTotals {
 }
 
 pub fn discover_sources() -> Vec<OpenCodeSource> {
+    discover_sources_with_errors().0
+}
+
+pub fn discover_sources_with_errors() -> (Vec<OpenCodeSource>, Vec<ParseError>) {
     let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
         .map(PathBuf::from)
         .unwrap_or_default();
     let xdg = std::env::var_os("XDG_DATA_HOME")
@@ -132,7 +167,7 @@ pub fn discover_sources() -> Vec<OpenCodeSource> {
     let local = std::env::var_os("LOCALAPPDATA")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from);
-    discover_sources_from(&home, xdg.as_deref(), local.as_deref())
+    discover_sources_with_errors_from(&home, xdg.as_deref(), local.as_deref())
 }
 
 pub fn discover_sources_from(
@@ -140,6 +175,14 @@ pub fn discover_sources_from(
     xdg_data_home: Option<&Path>,
     local_app_data: Option<&Path>,
 ) -> Vec<OpenCodeSource> {
+    discover_sources_with_errors_from(home, xdg_data_home, local_app_data).0
+}
+
+pub fn discover_sources_with_errors_from(
+    home: &Path,
+    xdg_data_home: Option<&Path>,
+    local_app_data: Option<&Path>,
+) -> (Vec<OpenCodeSource>, Vec<ParseError>) {
     let mut bases: Vec<PathBuf> = Vec::new();
     let mut push_base = |base: PathBuf| {
         if !bases.contains(&base) {
@@ -162,20 +205,27 @@ pub fn discover_sources_from(
     }
 
     let mut sources = Vec::new();
+    let mut errors = Vec::new();
     for base in bases {
-        let mut databases: Vec<PathBuf> = fs::read_dir(&base)
-            .map(|entries| {
-                entries
-                    .filter_map(|entry| entry.ok())
-                    .filter(|entry| entry.file_type().map(|t| t.is_file()).unwrap_or(false))
-                    .filter_map(|entry| {
-                        let name = entry.file_name();
-                        let name = name.to_str()?;
-                        DB_NAME_RE.is_match(name).then(|| entry.path())
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut databases: Vec<PathBuf> = match fs::read_dir(&base) {
+            Ok(entries) => entries
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| entry.file_type().map(|t| t.is_file()).unwrap_or(false))
+                .filter_map(|entry| {
+                    let name = entry.file_name();
+                    let name = name.to_str()?;
+                    DB_NAME_RE.is_match(name).then(|| entry.path())
+                })
+                .collect(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => {
+                errors.push(ParseError(format!(
+                    "failed to read {}: {error}",
+                    base.display()
+                )));
+                Vec::new()
+            }
+        };
         databases.sort();
         if !databases.is_empty() {
             sources.extend(databases.into_iter().map(OpenCodeSource::Sqlite));
@@ -186,69 +236,92 @@ pub fn discover_sources_from(
             sources.push(OpenCodeSource::LegacyStorage(legacy));
         }
     }
-    sources
+    (sources, errors)
 }
 
 pub fn parse_source(source: &OpenCodeSource) -> Result<Vec<Session>, ParseError> {
     match source {
         OpenCodeSource::Sqlite(path) => parse_sqlite(path),
-        OpenCodeSource::LegacyStorage(dir) => Ok(parse_legacy(dir)),
+        OpenCodeSource::LegacyStorage(dir) => {
+            fs::read_dir(dir)
+                .map_err(|e| ParseError(format!("failed to read {}: {e}", dir.display())))?;
+            Ok(parse_legacy(dir))
+        }
     }
 }
 
 pub fn parse_all(sources: &[OpenCodeSource]) -> Vec<Session> {
-    sources
-        .iter()
-        .flat_map(|source| parse_source(source).unwrap_or_default())
-        .collect()
+    parse_all_with_errors(sources).0
+}
+
+pub fn parse_all_with_errors(sources: &[OpenCodeSource]) -> (Vec<Session>, Vec<ParseError>) {
+    let mut sessions = Vec::new();
+    let mut errors = Vec::new();
+    for source in sources {
+        match parse_source(source) {
+            Ok(parsed) => sessions.extend(parsed),
+            Err(error) => errors.push(error),
+        }
+    }
+    (sessions, errors)
 }
 
 fn is_valid_id(id: &str) -> bool {
     !id.is_empty() && ID_RE.is_match(id)
 }
 
+type SessionRow = (
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+);
+
+fn table_exists(conn: &Connection, name: &str) -> Result<bool, ParseError> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+        [name],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|found| found == 1)
+    .map_err(|e| ParseError(format!("failed to inspect database: {e}")))
+}
+
 fn parse_sqlite(path: &Path) -> Result<Vec<Session>, ParseError> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| ParseError(format!("failed to open {}: {e}", path.display())))?;
+    if table_exists(&conn, "session_v2")?
+        && table_exists(&conn, "session_message")?
+        && table_exists(&conn, "session_part")?
+    {
+        return parse_sqlite_v2(&conn);
+    }
+    parse_sqlite_v1(&conn)
+}
 
-    let has_parent = {
+fn parse_sqlite_v1(conn: &Connection) -> Result<Vec<Session>, ParseError> {
+    let session_rows: Vec<SessionRow> = {
         let mut stmt = conn
-            .prepare("PRAGMA table_info(session)")
-            .map_err(|e| ParseError(format!("failed to inspect {}: {e}", path.display())))?;
-        let columns = stmt
-            .query_map([], |row| row.get::<_, String>(1))
-            .map_err(|e| ParseError(format!("failed to inspect {}: {e}", path.display())))?;
-        let found = columns
-            .filter_map(|row| row.ok())
-            .any(|name| name == "parent_id");
-        found
-    };
-    let parent_column = if has_parent { "parent_id" } else { "NULL" };
-    let session_sql = format!(
-        "SELECT id, project_id, {parent_column}, directory, title, slug, time_created, time_updated FROM session ORDER BY time_created"
-    );
-
-    let session_rows: Vec<(String, Option<String>, Option<String>, Option<String>, Option<i64>, Option<i64>)> = {
-        let mut stmt = conn
-            .prepare(&session_sql)
+            .prepare("SELECT id, directory, title, slug, time_created, time_updated FROM session ORDER BY time_created")
             .map_err(|e| ParseError(format!("failed to query sessions: {e}")))?;
         let rows = stmt
             .query_map([], |row| {
                 Ok((
                     row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
                     row.get::<_, Option<String>>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, Option<String>>(5)?,
-                    row.get::<_, Option<i64>>(6)?,
-                    row.get::<_, Option<i64>>(7)?,
+                    row.get::<_, Option<i64>>(4)?,
+                    row.get::<_, Option<i64>>(5)?,
                 ))
             })
             .map_err(|e| ParseError(format!("failed to query sessions: {e}")))?;
         rows.filter_map(|row| row.ok())
             .filter_map(|(id, directory, title, slug, created, updated)| {
-                id.filter(|id| !id.is_empty()).map(|id| {
-                    (id, directory, title, slug, created, updated)
-                })
+                id.filter(|id| !id.is_empty())
+                    .map(|id| (id, directory, title, slug, created, updated))
             })
             .collect()
     };
@@ -326,6 +399,18 @@ fn parse_sqlite(path: &Path) -> Result<Vec<Session>, ParseError> {
         }
     }
 
+    Ok(finish_sessions(
+        session_rows,
+        messages_by_session,
+        parts_by_session,
+    ))
+}
+
+fn finish_sessions(
+    session_rows: Vec<SessionRow>,
+    mut messages_by_session: HashMap<String, Vec<RawMessage>>,
+    mut parts_by_session: HashMap<String, HashMap<String, Vec<RawPart>>>,
+) -> Vec<Session> {
     let mut sessions = Vec::new();
     for (id, directory, title, slug, created, updated) in session_rows {
         if !is_valid_id(&id) {
@@ -344,7 +429,149 @@ fn parse_sqlite(path: &Path) -> Result<Vec<Session>, ParseError> {
             sessions.push(session);
         }
     }
-    Ok(sessions)
+    sessions
+}
+
+fn parse_sqlite_v2(conn: &Connection) -> Result<Vec<Session>, ParseError> {
+    let session_rows: Vec<SessionRow> = {
+        let mut stmt = conn
+            .prepare("SELECT id, directory, title, slug, time_created, time_updated FROM session_v2 ORDER BY time_created")
+            .map_err(|e| ParseError(format!("failed to query sessions: {e}")))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<i64>>(4)?,
+                    row.get::<_, Option<i64>>(5)?,
+                ))
+            })
+            .map_err(|e| ParseError(format!("failed to query sessions: {e}")))?;
+        rows.filter_map(|row| row.ok())
+            .filter_map(|(id, directory, title, slug, created, updated)| {
+                id.filter(|id| !id.is_empty())
+                    .map(|id| (id, directory, title, slug, created, updated))
+            })
+            .collect()
+    };
+
+    let mut messages_by_session: HashMap<String, Vec<RawMessage>> = HashMap::new();
+    {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, session_id, type, time_created, time_updated, data \
+                 FROM session_message WHERE type IN ('user', 'assistant') \
+                 ORDER BY session_id, seq, time_created, id",
+            )
+            .map_err(|e| ParseError(format!("failed to query messages: {e}")))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<i64>>(3)?,
+                    row.get::<_, Option<i64>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                ))
+            })
+            .map_err(|e| ParseError(format!("failed to query messages: {e}")))?;
+        for (id, session_id, kind, created, completed, data) in rows.filter_map(|row| row.ok()) {
+            let (Some(id), Some(session_id), Some(kind), Some(data)) = (id, session_id, kind, data)
+            else {
+                continue;
+            };
+            if !is_valid_id(&id) || !is_valid_id(&session_id) {
+                continue;
+            }
+            let Some(parsed) = serde_json::from_str::<RawV2MessageData>(&data).ok() else {
+                continue;
+            };
+            let is_user = kind == "user";
+            let message = RawMessage {
+                id,
+                role: kind,
+                parent_id: None,
+                model_id: if is_user {
+                    None
+                } else {
+                    parsed
+                        .model
+                        .as_ref()
+                        .and_then(|m| m.id.clone().or_else(|| m.model_id.clone()))
+                },
+                agent: if is_user {
+                    parsed
+                        .metadata
+                        .as_ref()
+                        .and_then(|m| m.agent.clone())
+                        .or(parsed.agent)
+                } else {
+                    parsed.agent
+                },
+                tokens: if is_user { None } else { parsed.tokens },
+                time: Some(RawTime {
+                    created: parsed.time.as_ref().and_then(|t| t.created).or(created),
+                    completed: parsed
+                        .time
+                        .as_ref()
+                        .and_then(|t| t.completed)
+                        .or(completed),
+                }),
+                summary: if is_user {
+                    parsed.text.map(|title| RawSummary { title: Some(title) })
+                } else {
+                    None
+                },
+            };
+            messages_by_session
+                .entry(session_id)
+                .or_default()
+                .push(message);
+        }
+    }
+
+    let mut parts_by_session: HashMap<String, HashMap<String, Vec<RawPart>>> = HashMap::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT session_id, message_id, data FROM session_part ORDER BY session_id, message_id, ordinal")
+            .map_err(|e| ParseError(format!("failed to query parts: {e}")))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })
+            .map_err(|e| ParseError(format!("failed to query parts: {e}")))?;
+        for (session_id, message_id, data) in rows.filter_map(|row| row.ok()) {
+            let (Some(session_id), Some(message_id), Some(data)) = (session_id, message_id, data)
+            else {
+                continue;
+            };
+            if !is_valid_id(&session_id) || !is_valid_id(&message_id) {
+                continue;
+            }
+            let Some(part) = serde_json::from_str::<RawPart>(&data).ok() else {
+                continue;
+            };
+            parts_by_session
+                .entry(session_id)
+                .or_default()
+                .entry(message_id)
+                .or_default()
+                .push(part);
+        }
+    }
+
+    Ok(finish_sessions(
+        session_rows,
+        messages_by_session,
+        parts_by_session,
+    ))
 }
 
 fn parse_legacy(storage_dir: &Path) -> Vec<Session> {
@@ -587,20 +814,13 @@ fn build_session(
         return None;
     }
 
-    let computed_first = requests
-        .iter()
-        .filter_map(|r| r.timestamp)
-        .filter(|&ts| ts > 0)
-        .min();
     let computed_last = requests
         .iter()
         .filter_map(|r| r.timestamp)
         .filter(|&ts| ts > 0)
         .max();
     let session_time = raw_session.time.as_ref();
-    let creation_date = first_ts
-        .or_else(|| session_time.and_then(|t| t.created).filter(|&ts| ts > 0))
-        .or(computed_first);
+    let creation_date = first_ts.or_else(|| session_time.and_then(|t| t.created).filter(|&ts| ts > 0));
     let last_message_date = last_ts
         .or_else(|| session_time.and_then(|t| t.updated).filter(|&ts| ts > 0))
         .or(computed_last);

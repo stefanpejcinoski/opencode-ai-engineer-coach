@@ -1,5 +1,7 @@
 import type { SidecarClient } from "./sidecar-client";
 
+export const SYNC_TIMEOUT_MS = 300_000;
+
 export type ProgressParams = {
   phase: number;
   pct: number;
@@ -50,7 +52,7 @@ export function createHandlers(
 
   return {
     initialize: () => client.request<InitializeResult>("initialize", {}),
-    sync: () => client.request<SyncResult>("sync", {}),
+    sync: () => client.request<SyncResult>("sync", {}, SYNC_TIMEOUT_MS),
     getStats: () => client.request<StatsResult>("getStats", {}),
     getWorkspaces: () => client.request<WorkspaceInfo[]>("getWorkspaces", {}),
     getHarnesses: () => client.request<string[]>("getHarnesses", {}),
