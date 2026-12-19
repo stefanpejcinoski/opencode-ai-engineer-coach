@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  dashboardBusy,
   dashboardReducer,
   defaultOpenTarget,
   initialDashboardState,
@@ -100,6 +101,48 @@ describe("dashboardReducer", () => {
     expect(dashboardReducer(remote, { type: "retry" })).toBe(remote);
     expect(dashboardReducer(remote, { type: "loaded", stats, workspaces, harnesses })).toBe(remote);
     expect(dashboardReducer(remote, { type: "failed", error: "boom" })).toBe(remote);
+    expect(dashboardReducer(remote, { type: "refresh" })).toBe(remote);
+  });
+
+  it("marks a ready dashboard refreshing on refresh and clears it on load", () => {
+    const ready: DashboardState = { status: "ready", stats, workspaces, harnesses };
+
+    const refreshing = dashboardReducer(ready, { type: "refresh" });
+    expect(refreshing).toEqual({ status: "ready", stats, workspaces, harnesses, refreshing: true });
+
+    const refreshed = dashboardReducer(refreshing, { type: "loaded", stats, workspaces, harnesses });
+    expect(refreshed).toEqual({ status: "ready", stats, workspaces, harnesses });
+    expect(refreshed.refreshing).toBeUndefined();
+  });
+
+  it("clears refreshing when a forced refresh fails", () => {
+    const refreshing: DashboardState = { status: "ready", stats, workspaces, harnesses, refreshing: true };
+
+    const failed = dashboardReducer(refreshing, { type: "failed", error: "boom" });
+    expect(failed).toEqual({ status: "error", stats, workspaces, harnesses, error: "boom" });
+    expect(failed.refreshing).toBeUndefined();
+  });
+
+  it("ignores refresh unless ready", () => {
+    const idle: DashboardState = { status: "idle" };
+    expect(dashboardReducer(idle, { type: "refresh" })).toBe(idle);
+
+    const loading: DashboardState = { status: "loading" };
+    expect(dashboardReducer(loading, { type: "refresh" })).toBe(loading);
+
+    const error: DashboardState = { status: "error", error: "boom" };
+    expect(dashboardReducer(error, { type: "refresh" })).toBe(error);
+  });
+});
+
+describe("dashboardBusy", () => {
+  it("is true while loading or refreshing and false otherwise", () => {
+    expect(dashboardBusy({ status: "idle" })).toBe(false);
+    expect(dashboardBusy({ status: "loading" })).toBe(true);
+    expect(dashboardBusy({ status: "ready" })).toBe(false);
+    expect(dashboardBusy({ status: "ready", refreshing: true })).toBe(true);
+    expect(dashboardBusy({ status: "error", error: "boom" })).toBe(false);
+    expect(dashboardBusy({ status: "remote-unsupported" })).toBe(false);
   });
 });
 

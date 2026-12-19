@@ -2,6 +2,7 @@ import plugin from "@opencode/plugin";
 import { renderDashboard } from "./dashboard-view";
 import { rpcClient } from "./rpc";
 import {
+  dashboardBusy,
   dashboardReducer,
   defaultOpenTarget,
   initialDashboardState,
@@ -25,7 +26,10 @@ export default plugin.defineWindow((ctx) => {
     if (inFlight || state.status === "remote-unsupported") return;
     if (state.status === "loading" || (state.status === "ready" && !force)) return;
 
-    state = dashboardReducer(state, state.status === "error" ? { type: "retry" } : { type: "load" });
+    state = dashboardReducer(
+      state,
+      state.status === "error" ? { type: "retry" } : state.status === "ready" ? { type: "refresh" } : { type: "load" },
+    );
     signal.Fire();
 
     inFlight = true;
@@ -86,7 +90,7 @@ export default plugin.defineWindow((ctx) => {
     show: () => ({
       label: "Coach",
       title: "AI Engineer Coach",
-      busy: state.status === "loading",
+      busy: dashboardBusy(state),
     }),
     run: () => openDefault(),
   });

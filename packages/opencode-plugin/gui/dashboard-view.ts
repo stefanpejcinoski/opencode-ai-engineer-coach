@@ -1,5 +1,5 @@
 import ui from "@opencode/ui";
-import { workspaceRows, type DashboardState } from "./view-model";
+import { dashboardBusy, workspaceRows, type DashboardState } from "./view-model";
 
 function statCard(label: string, value: number): UiNode {
   return ui.frame(
@@ -45,6 +45,7 @@ function errorView(error: string | undefined, onSync: () => void): UiNode {
 function readyView(state: DashboardState, onSync: () => void): UiNode {
   const stats = state.stats ?? { totalSessions: 0, totalWorkspaces: 0, totalRequests: 0 };
   const rows = workspaceRows(state.workspaces ?? []);
+  const busy = dashboardBusy(state);
 
   return ui.col({ gap: 12, grow: 1 }, [
     ui.row({ gap: 12, align: "center", wrap: true }, [
@@ -52,7 +53,13 @@ function readyView(state: DashboardState, onSync: () => void): UiNode {
       statCard("Requests", stats.totalRequests),
       statCard("Workspaces", stats.totalWorkspaces),
       ui.spacer({ grow: 1 }),
-      ui.button({ text: "Sync", variant: "primary", onPress: () => onSync() }),
+      ui.button({
+        text: "Sync",
+        variant: "primary",
+        disabled: busy,
+        loading: busy,
+        onPress: () => onSync(),
+      }),
     ]),
     ui.table({
       columns: [
@@ -83,6 +90,7 @@ function renderBody(state: DashboardState, onSync: () => void): UiNode {
 export function renderDashboard(view: View, state: DashboardState, onSync: () => void): UiNode {
   const version = JSON.stringify([
     state.status,
+    state.refreshing ?? false,
     state.error ?? null,
     state.stats ?? null,
     state.workspaces ?? null,
