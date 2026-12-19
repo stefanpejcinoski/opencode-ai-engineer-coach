@@ -24,13 +24,16 @@ function makeHarness() {
   let local = true;
   let routed = null;
   const responses = {
-    sync: { ok: true, json: { sessions: 1 } },
-    getStats: { ok: true, json: { totalSessions: 1, totalWorkspaces: 1, totalRequests: 2 } },
+    sync: { ok: true, json: { output: { sessions: 1 } } },
+    getStats: {
+      ok: true,
+      json: { output: { totalSessions: 1, totalWorkspaces: 1, totalRequests: 2 } },
+    },
     getWorkspaces: {
       ok: true,
-      json: [{ id: "repo", name: "repo", recent: true, harnesses: ["OpenCode"] }],
+      json: { output: [{ id: "repo", name: "repo", recent: true, harnesses: ["OpenCode"] }] },
     },
-    getHarnesses: { ok: true, json: ["OpenCode"] },
+    getHarnesses: { ok: true, json: { output: ["OpenCode"] } },
   };
   const ctx = {
     GetService(name) {
