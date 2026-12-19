@@ -24,5 +24,7 @@
     "@types/vscode": "^1.125.0",
     "typescript": "^5.7.0",
     "vitest": "^3.0.0"
-  }
+  },
+  "description": "Local AI coding analytics and coaching for OpenCode Desktop",
+  "license": "MIT"
 }

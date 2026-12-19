@@ -1,74 +1,92 @@
-# AI Engineer Coach — OpenCode plugin (foundation thin slice)
+# AI Engineer Coach — OpenCode Desktop plugin
 
-OpenCode Desktop plugin that shows a local coaching dashboard for OpenCode sessions. The TypeScript
-package has three parts:
+A local-first coaching dashboard for AI coding sessions, built for OpenCode Desktop. It reads your
+local OpenCode session data, runs the AI Engineer Coach analytics and editable rule engine, and
+renders the reports with OpenCode's native plugin UI. Nothing leaves your machine.
 
-- `.` (`src/index.ts`): server plugin with id `ai-engineer-coach` that spawns the Rust sidecar and
-  registers the `ai-engineer-coach` RPC contract (`sync`, `getStats`, `getWorkspaces`, `getHarnesses`).
-- `./rpc` (`src/rpc.ts`): portable RPC contract shared with the GUI half.
-- `./gui-experimental` (`gui/plugin.toml`): native GUI panel/window/commands, contract `1.22`,
-  capabilities `["server-rpc", "windows"]`.
+## What is included
+
+- **Server plugin** (`src/index.ts`): runs the vendored AI Engineer Coach TypeScript core in-process
+  and registers the `ai-engineer-coach` RPC contract (`src/rpc.ts`) for the GUI and tools.
+- **Native GUI** (`gui/plugin.toml`, contract `1.22`): a session side-panel tab and a detached
+  dashboard window, opened from the `Coach` titlebar item, the command palette
+  (**AI Engineer Coach: Open dashboard** / **Open dashboard window**), or `/coach`.
+- **Pages**: Dashboard, Timeline, Coding Moments, Output, Patterns, Curiosity, Anti-Patterns,
+  Rules (list, source editor, live test, save, NL draft), Rule Playground, Data Explorer,
+  Skill Finder opportunities, Context Health (Context Quality, Context Management, Prompt Cache,
+  Token Types), and Level Up (Learning, Achievements, Agentic SDLC, Share).
+- **Coaching agent surface**: 13 `coach_*` tools (summary, activity, credits, codeProduction, flow,
+  patterns, insights, wellbeing, workflows, harnessComparison, sessions, contextHealth, timeline),
+  a `coach` agent, and `/coach-summary`, `/coach-improve`, `/coach-compare`, `/coach-flow` commands.
+- **Exports**: summary Markdown/JSON via the `getSummaryExport` RPC and the Share page copy action.
+- **Data sources**: OpenCode SQLite databases (both the current `session_v2` / `session_message` /
+  `session_part` schema and the older `session` / `message` / `part` schema) plus legacy JSON
+  storage under `~/.local/share/opencode/storage` (and the Windows/macOS equivalents).
 
 ## Prerequisites
 
-- Rust stable (`rustc`, `cargo`)
-- Node.js ≥ 22 and npm
+- Node.js ≥ 22 and npm (for development/tests).
+- OpenCode Desktop with GUI plugin support (contract `1.22`).
+- The Rust toolchain is only needed for the experimental `crates/` sidecar code kept in this
+  repository; the installed OpenCode plugin runs entirely from TypeScript.
 
 ## Build and test
 
 ```bash
 cd packages/opencode-plugin
 npm install
-npm run build:sidecar   # cargo build --release -p coach-sidecar, copies binary to bin/
 npm test
-npm run smoke           # runs the sidecar against fixtures/golden/thin-slice.json
 npm run typecheck
 ```
 
-`bin/` is gitignored; each checkout must run `npm run build:sidecar` before loading the plugin or
-running smoke. Set `AICOACH_SIDECAR_BIN=/path/to/coach-sidecar` to override the bundled binary during
-development.
+The separately maintained Rust sidecar experiment still builds with `npm run build:sidecar` /
+`npm run smoke` from the repository root using Cargo, but it is not used by the OpenCode plugin.
 
-## Dev load in OpenCode Desktop
+## Install / load in OpenCode Desktop
 
-From the repository root:
+Add the plugin folder to `plugins` in `~/.config/opencode/opencode.json(c)` (or a project's
+`opencode.json(c)`), or use `opencode plugin add` with a published package:
 
-```bash
-opencode-desktop --plugin-dir packages/opencode-plugin --plugin-hot
-opencode-desktop --plugin-index   # or the build's documented equivalent
+```jsonc
+{
+  "plugins": ["/absolute/path/to/packages/opencode-plugin"]
+}
 ```
 
-The plugin `ai-engineer-coach` must be approved to load with capabilities `server-rpc` and `windows`
-(no filesystem/network/embeds access is requested beyond the server half spawning the sidecar). On
-load, a `Coach` titlebar item appears, the palette commands `AI Engineer Coach: Open dashboard` and
-`AI Engineer Coach: Open dashboard window` are registered, and `/coach` opens the dashboard. Stopping
-or disabling the plugin removes all GUI contributions and the server disposes the sidecar process.
+Approve the plugin in **Settings → Extensions → Plugins** (capabilities `server-rpc`, `windows`).
+Open **Coach** from the titlebar, the command palette, or `/coach`. Use **Sync** in the dashboard to
+re-read OpenCode logs after new sessions.
 
-### Manual verification record
+This machine is set up with the global config entry:
 
-**Blocked — OpenCode Desktop is not installed in this environment.** `which opencode-desktop` returns
-nothing; only the `/usr/bin/opencode` CLI (`opencode-rune 2.6.4`) is present, which does not provide
-the Desktop plugin host or `--plugin-dir`/`--plugin-index`. The exact command still to run on a machine
-with an OpenCode Desktop build that supports GUI plugins:
+`/home/stefan/Documents/Projects/ai-eng-coach-opencode/packages/opencode-plugin`
 
-```bash
-opencode-desktop --plugin-dir packages/opencode-plugin --plugin-hot
-```
+### Verification notes
 
-Blocked checks: plugin approval and capability display (`server-rpc`, `windows`), `Coach` titlebar
-item, palette commands and `/coach`, side-panel tab with a routed session vs detached window without
-one, live dashboard data with fixture/real OpenCode data, and removal of contributions on
-stop/disable. Desktop verification has **not** been performed.
+- `npm test`: 13 test files, 94 tests (server RPC/core, tools/LLM capability detection, GUI
+  controllers/pages with mocked host).
+- `npm run typecheck`: both the Node server project and the GUI project (shipped
+  `@opencode/plugin/gui-experimental/tsconfig.json`) pass.
+- Live OpenCode server RPC verified against the local OpenCode V2 database (session/request counts,
+  dashboard bundles, anti-patterns, context health, summary export) and the 13 Coach tools appeared
+  in the session tool catalog.
+- The native GUI host rendering (panel/window lifecycle, click-through flows in the real Desktop
+  window) is covered by mocked tests and static typechecking; interactive Desktop click-through
+  verification has not been performed in this headless environment.
 
-## Thin-slice scope and limitations
+## Privacy and safety
 
-- Read-only parsing of OpenCode SQLite and legacy storage sources only.
-- Dashboard shows session/request/workspace totals plus workspace rows and harness list; tool/edit/
-  image extraction, prompt timelines, filters, caching, and coaching rules are deferred.
-- `toolsUsed`, `editedFiles`, and `referencedFiles` are always empty in this slice.
-- Sidecar logs go to stderr; stdout carries JSON-RPC only.
+- Read-only access to OpenCode session data; no telemetry or background network calls.
+- All analysis and rule evaluation runs locally.
+- Rule saves write only into `~/.ai-engineer-coach/rules/` after parse validation; project/personal
+  rule trust is not yet wired into the OpenCode host (only built-in rules load by default).
+- LLM capability is detected from OpenCode's configured model; explicit generation features
+  (Learning Center quizzes/resources, Skill Finder catalog matching/install, Share PNG export,
+  rule coverage heatmap, Context Health session drilldowns, SDLC MCP/repo scans) are not yet
+  implemented and show available data or notices rather than calling out to the network.
 
-## Privacy
+## Attribution
 
-All data stays local. The plugin reads OpenCode's local data stores and never writes to session data,
-and it has no telemetry or network calls.
+The analytics core, built-in rules/metrics, formatters, and summary export are adapted from
+[Microsoft AI Engineer Coach](https://github.com/microsoft/AI-Engineering-Coach) under the MIT
+License. See the repository `LICENSE` and `THIRD_PARTY_NOTICES.md`.
