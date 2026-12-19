@@ -1,5 +1,7 @@
 # AI Engineer Coach — OpenCode Desktop plugin
 
+> Unofficial community project, adapted from [microsoft/AI-Engineering-Coach](https://github.com/microsoft/AI-Engineering-Coach) (MIT). Not affiliated with or endorsed by Microsoft.
+
 A local-first coaching dashboard for AI coding sessions, built for OpenCode Desktop. It reads your
 local OpenCode session data, runs the AI Engineer Coach analytics and editable rule engine, and
 renders the reports with OpenCode's native plugin UI. Nothing leaves your machine.
@@ -42,26 +44,30 @@ npm run typecheck
 
 ## Install / load in OpenCode Desktop
 
-Add the plugin folder to `plugins` in `~/.config/opencode/opencode.json(c)` (or a project's
-`opencode.json(c)`), or use `opencode plugin add` with a published package:
+Install from GitHub:
+
+```bash
+opencode plugin add 'github:stefanpejcinoski/opencode-ai-engineer-coach#main::path:packages/opencode-plugin'
+```
+
+Or add the plugin folder to `plugins` in `~/.config/opencode/opencode.json(c)` (or a project's
+`opencode.json(c)`):
 
 ```jsonc
 {
-  "plugins": ["/absolute/path/to/packages/opencode-plugin"]
+  "plugins": ["/absolute/path/to/opencode-ai-engineer-coach/packages/opencode-plugin"]
 }
 ```
+
+Or after publishing to npm: `opencode plugin add opencode-plugin-ai-engineer-coach`.
 
 Approve the plugin in **Settings → Extensions → Plugins** (capabilities `server-rpc`, `windows`).
 Open **Coach** from the titlebar, the command palette, or `/coach`. Use **Sync** in the dashboard to
 re-read OpenCode logs after new sessions.
 
-This machine is set up with the global config entry:
-
-`/home/stefan/Documents/Projects/ai-eng-coach-opencode/packages/opencode-plugin`
-
 ### Verification notes
 
-- `npm test`: 13 test files, 94 tests (server RPC/core, tools/LLM capability detection, GUI
+- `npm test`: 11 test files, 78 tests (server RPC/core, tools/LLM capability detection, GUI
   controllers/pages with mocked host).
 - `npm run typecheck`: both the Node server project and the GUI project (shipped
   `@opencode/plugin/gui-experimental/tsconfig.json`) pass.
@@ -70,7 +76,7 @@ This machine is set up with the global config entry:
   in the session tool catalog.
 - The native GUI host rendering (panel/window lifecycle, click-through flows in the real Desktop
   window) is covered by mocked tests and static typechecking; interactive Desktop click-through
-  verification has not been performed in this headless environment.
+  verification has not been performed yet.
 
 ## Privacy and safety
 
