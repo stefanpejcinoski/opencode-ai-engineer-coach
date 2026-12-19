@@ -236,8 +236,8 @@ export class CoachService {
     return { sessions: sessions.length };
   }
 
-  initialize(): { protocolVersion: number; sidecarVersion: string } {
-    return { protocolVersion: 1, sidecarVersion: "in-process" };
+  initialize(): { protocolVersion: number; engineVersion: string } {
+    return { protocolVersion: 1, engineVersion: "in-process" };
   }
 
   getCapabilities(): { host: "opencode"; llm: boolean } {

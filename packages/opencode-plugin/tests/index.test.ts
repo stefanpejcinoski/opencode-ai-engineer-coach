@@ -96,7 +96,7 @@ describe("server plugin", () => {
 
     await expect(handlers.initialize()).resolves.toMatchObject({
       protocolVersion: expect.any(Number),
-      sidecarVersion: expect.any(String),
+      engineVersion: expect.any(String),
     });
     await expect(handlers.sync()).resolves.toEqual({ sessions: 1 });
     await expect(handlers.getStats({})).resolves.toEqual({

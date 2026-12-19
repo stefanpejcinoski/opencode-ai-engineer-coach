@@ -33,9 +33,9 @@ export const CoachRpc = Rpc.define({
         type: "object",
         properties: {
           protocolVersion: { type: "number" },
-          sidecarVersion: { type: "string" },
+          engineVersion: { type: "string" },
         },
-        required: ["protocolVersion", "sidecarVersion"],
+        required: ["protocolVersion", "engineVersion"],
         additionalProperties: false,
       },
     },
