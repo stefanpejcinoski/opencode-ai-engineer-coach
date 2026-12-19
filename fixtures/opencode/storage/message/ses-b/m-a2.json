@@ -1,0 +1,15 @@
+{
+  "id": "m-a2",
+  "sessionID": "ses-b",
+  "role": "assistant",
+  "parentID": "m-u2",
+  "modelID": "gpt-5.4-mini",
+  "tokens": {
+    "input": 10,
+    "output": 5
+  },
+  "time": {
+    "created": 1767225710000,
+    "completed": 1767225780000
+  }
+}

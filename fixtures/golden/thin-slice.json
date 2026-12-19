@@ -1,0 +1,28 @@
+{
+  "stats": {
+    "totalSessions": 2,
+    "totalWorkspaces": 2,
+    "totalRequests": 2
+  },
+  "workspaces": [
+    {
+      "id": "beta",
+      "name": "beta",
+      "recent": true,
+      "harnesses": [
+        "OpenCode"
+      ]
+    },
+    {
+      "id": "alpha",
+      "name": "alpha",
+      "recent": true,
+      "harnesses": [
+        "OpenCode"
+      ]
+    }
+  ],
+  "harnesses": [
+    "OpenCode"
+  ]
+}
