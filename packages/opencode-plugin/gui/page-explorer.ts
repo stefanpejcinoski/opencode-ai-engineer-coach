@@ -124,6 +124,7 @@ function detailView(ctx: PageContext, fields: ExplorerField[]): UiNode {
       field?.scope ? ui.badge({ text: field.scope, variant: "neutral" }) : null,
       ui.spacer({ grow: 1 }),
       ui.button({
+        key: "explorer-open-playground",
         text: "Open in Playground",
         size: "small",
         variant: "outline",

@@ -194,10 +194,36 @@ def click_key(client: RuneClient, window: str, key: str, timeout: float = 12) ->
                 last_error = QaError(f"click on {key} was not dispatched")
             except QaError as error:
                 last_error = error
-                if "declined action" not in str(error):
+                if "declined action" not in str(error) and "stale tree revision" not in str(error):
                     raise
         time.sleep(0.15)
     raise QaError(f"Could not click {key}: {last_error or 'element not found'}")
+
+
+def scroll_key_into_view(client: RuneClient, window: str, key: str, timeout: float = 12) -> dict:
+    deadline = time.time() + timeout
+    last_error: Exception | None = None
+    while time.time() < deadline:
+        found = find_by_key(client, window, key)
+        if found:
+            try:
+                result = client.call(
+                    "action",
+                    {
+                        "revision": found["revision"],
+                        "window": window,
+                        "key": key,
+                        "action": "scrollIntoView",
+                    },
+                )
+                if result.get("dispatched"):
+                    return result
+            except QaError as error:
+                last_error = error
+                if "declined action" not in str(error) and "stale tree revision" not in str(error):
+                    raise
+        time.sleep(0.15)
+    raise QaError(f"Could not scroll {key} into view: {last_error or 'element not found'}")
 
 
 def get_tree(client: RuneClient, window: str) -> tuple[dict, list[dict]]:
@@ -224,7 +250,8 @@ def wait_tree(
         if predicate(last):
             return last
         time.sleep(0.25)
-    sample = texts(last)[:30]
+    all_texts = texts(last)
+    sample = all_texts[:20] + ["…"] + all_texts[-40:]
     raise QaError(f"Timed out waiting for {description}; last texts: {sample}")
 
 
@@ -526,6 +553,16 @@ def main() -> int:
             raise QaError(
                 "Data Explorer overflow: Distribution heading overlaps clipped field tables"
             )
+        scroll_key_into_view(client, coach_window, "explorer-open-playground")
+        elements = wait_tree(
+            client,
+            coach_window,
+            lambda els: any(
+                el.get("text") == "Distribution" and el["rect"][1] < 820
+                for el in els
+            ),
+            "scrolled Distribution heading",
+        )
         checks.append("data explorer hides harness field and selection has no overlap")
         snap("10-data-explorer")
         snap("10-data-explorer-selected")
