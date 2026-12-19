@@ -1,10 +1,10 @@
 import type { SidecarClient } from "./sidecar-client";
 
-export interface ProgressParams {
+export type ProgressParams = {
   phase: number;
   pct: number;
   detail: string;
-}
+};
 
 export interface InitializeResult {
   protocolVersion: number;

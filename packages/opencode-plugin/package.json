@@ -8,7 +8,9 @@
     "./gui-experimental": "./gui/plugin.toml"
   },
   "scripts": {
-    "test": "vitest",
+    "build:sidecar": "node scripts/build-sidecar.mjs",
+    "smoke": "node scripts/smoke-sidecar.mjs",
+    "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
