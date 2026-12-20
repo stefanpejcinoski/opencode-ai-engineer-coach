@@ -102,7 +102,7 @@ side panel; without one it opens the detached dashboard window.
 ```bash
 cd packages/opencode-plugin
 npm install
-npm test        # 12 test files, 89 tests
+npm test        # 14 test files, 96 tests
 npm run typecheck  # Node server + native GUI projects
 ```
 

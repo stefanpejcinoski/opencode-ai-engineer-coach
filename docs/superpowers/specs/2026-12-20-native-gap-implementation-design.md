@@ -1,7 +1,7 @@
 # Native OpenCode Gap Implementation — Design
 
 **Date:** 2026-12-20  
-**Status:** Draft for approval (no implementation until approved)  
+**Status:** Approved; Slice 0 implemented (see §5.7)
 **Implements:** `docs/superpowers/specs/2026-12-20-prd-parity-gap-spec.md` (S1–S16)  
 **Approach chosen:** Native foundation + vertical slices (option 1).
 
@@ -139,6 +139,11 @@ Each slice ships tests + mock-fixture coverage + Desktop snapshots/checks.
 - **Server/core tests**: each new RPC and metric parity (timeline KPI vs `timeline-model.ts`, token/burndown, trust durability, export files, scrubbing).
 - **Desktop QA**: extend `scripts/qa/coach_clickthrough.py` per slice (graph/data presence, drilldowns, settings persistence, file export verification, no provider wording across plugin-authored UI).
 - **Guardrails**: generated PNG/JSON files validated; paths stay under allowed directories; no network before click.
+
+## 5.7 Implementation progress
+
+- **Slice 0 — complete (2026-12-20):** native visual geometry helpers (`chartScale`, ring/sparkline shapes) with unit tests; provider wording neutralization in server catalog + GUI rendering (QA Copilot wording check now enforced on Skill Finder); host-services adapter (`Store` preferences, `Dialog` confirm/prompt, `Toast`, HTTPS-only external links) with persisted page/tab state and rule-trust confirmations/toasts; durable rule-trust rejections by path+hash across sync, approved-rule list + revocation RPC/UI, and personal/project metric-file trust loading. Project-workspace explicit opt-in moved to Slice 3 (Rules trust UI).
+- **Verification:** `npm run typecheck`, `npm test` (14 files / 96 tests), Desktop QA (27 checks) all pass.
 
 ## 6. What is left to the builder
 

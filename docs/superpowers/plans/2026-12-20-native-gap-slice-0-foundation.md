@@ -1,6 +1,6 @@
 # Native Gap Implementation — Slice 0 (Foundation & Trust/Privacy) Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Ship the reusable native foundation and trust/privacy hardening for the PRD parity initiative without adding Copilot wording.
 
@@ -45,11 +45,11 @@
   - `ringShapes(percent: number, opts?: { size?: number; stroke?: number; color?: string; track?: string }): NativeShape[]`
   - `sparklineShapes(values: number[], opts?: { width?: number; height?: number; color?: string; stroke?: number }): NativeShape[]`
 
-- [ ] **Step 1: Write failing tests** covering K/M/B scaling, ring clamped 0–100 arc shape, sparkline empty/single/multi point bounds.
-- [ ] **Step 2: Run `npm test -- --run tests/gui-native-visuals.test.ts`; expect missing module failure.**
-- [ ] **Step 3: Implement `gui/native-visuals.ts`; refactor `page-output.ts` to import `chartScale`/`scaleChartValue` (remove local copies).**
-- [ ] **Step 4: Run test + typecheck; expect PASS.**
-- [ ] **Step 5: Commit.**
+- [x] **Step 1: Write failing tests** covering K/M/B scaling, ring clamped 0–100 arc shape, sparkline empty/single/multi point bounds.
+- [x] **Step 2: Run `npm test -- --run tests/gui-native-visuals.test.ts`; expect missing module failure.**
+- [x] **Step 3: Implement `gui/native-visuals.ts`; refactor `page-output.ts` to import `chartScale`/`scaleChartValue` (remove local copies).**
+- [x] **Step 4: Run test + typecheck; expect PASS.**
+- [x] **Step 5: Commit.**
 
 ### Task 2: Neutral provider wording + catalog sanitization
 
@@ -66,11 +66,11 @@
   - server + GUI `neutralizeProviderText(text: string): string`
   - catalog feed fields (title/description/category/matchReasons) neutralized before returning/rendering.
 
-- [ ] **Step 1: Write failing tests** asserting `"GitHub Copilot"`/`"Copilot"`/`"copilot-instructions"` become neutral text and catalog items contain no `/copilot/i`.
-- [ ] **Step 2: Run tests; expect failure.**
-- [ ] **Step 3: Implement neutralizer in both sides, apply to catalog mapping + page rendering; re-enable QA `check_copilot` on Skill Finder (remove skip).**
-- [ ] **Step 4: Run tests/typecheck; expect PASS.**
-- [ ] **Step 5: Commit.**
+- [x] **Step 1: Write failing tests** asserting `"GitHub Copilot"`/`"Copilot"`/`"copilot-instructions"` become neutral text and catalog items contain no `/copilot/i`.
+- [x] **Step 2: Run tests; expect failure.**
+- [x] **Step 3: Implement neutralizer in both sides, apply to catalog mapping + page rendering; re-enable QA `check_copilot` on Skill Finder (remove skip).**
+- [x] **Step 4: Run tests/typecheck; expect PASS.**
+- [x] **Step 5: Commit.**
 
 ### Task 3: Host services adapter + preference persistence
 
@@ -89,10 +89,10 @@
   - `createHostSystem({ system?, dialog?, toast?, store? }): AppSystem | undefined`
 - Consumes: host `System`, `Dialog`, `Toast`, `Store` services with safe absence fallback.
 
-- [ ] **Step 1: Write tests** for preference round-trip, dialog/toast adapter mapping, missing services, and app tab persistence/toast/confirm-action behavior.
-- [ ] **Step 2: Implement adapter + init wiring**; persist page/context/level/output tab selection; use Toast for save/approve/export feedback and Confirm for rule rejection when available.
-- [ ] **Step 3: Run tests/typecheck; expect PASS.**
-- [ ] **Step 4: Commit.**
+- [x] **Step 1: Write tests** for preference round-trip, dialog/toast adapter mapping, missing services, and app tab persistence/toast/confirm-action behavior.
+- [x] **Step 2: Implement adapter + init wiring**; persist page/context/level/output tab selection; use Toast for save/approve/export feedback and Confirm for rule rejection when available.
+- [x] **Step 3: Run tests/typecheck; expect PASS.**
+- [x] **Step 4: Commit.**
 
 ### Task 4: Trust durability, revocation, and metric layers
 
@@ -110,16 +110,16 @@
   - `CoachService.revokeRuleFile(filePath): Promise<{ok,error?}>`; RPC `revokeRuleFile`.
   - `reloadLocalRules` hides rejected hash-matched pending entries and loads personal/project metrics through the gate.
 
-- [ ] **Step 1: Write failing tests**: rejected file stays hidden after another sync; edited file re-enters pending; revoke returns rule to pending; metric file appears pending and loads after approve.
-- [ ] **Step 2: Implement trust/service/RPC/UI changes; add mock `revokeRuleFile` response and Rules trust panel Revoke button.**
-- [ ] **Step 3: Run tests/typecheck; expect PASS.**
-- [ ] **Step 4: Commit.**
+- [x] **Step 1: Write failing tests**: rejected file stays hidden after another sync; edited file re-enters pending; revoke returns rule to pending; metric file appears pending and loads after approve.
+- [x] **Step 2: Implement trust/service/RPC/UI changes; add mock `revokeRuleFile` response and Rules trust panel Revoke button.**
+- [x] **Step 3: Run tests/typecheck; expect PASS.**
+- [x] **Step 4: Commit.**
 
 ### Task 5: Slice 0 verification and docs
 
 **Files:**
 - Modify: `README.md`, `packages/opencode-plugin/README.md`, `docs/qa/interactive-click-through.md`, `docs/superpowers/specs/2026-12-20-prd-parity-gap-spec.md` (status notes if needed)
 
-- [ ] **Step 1: Run `npm run typecheck`, `npm test`, and `python3 scripts/qa/coach_clickthrough.py` (expect all pass; update counts).**
-- [ ] **Step 2: Update docs/test counts and Slice 0 completion note.**
-- [ ] **Step 3: Commit + push (`main`).**
+- [x] **Step 1: Run `npm run typecheck`, `npm test`, and `python3 scripts/qa/coach_clickthrough.py` (expect all pass; update counts).**
+- [x] **Step 2: Update docs/test counts and Slice 0 completion note.**
+- [x] **Step 3: Commit + push (`main`).**

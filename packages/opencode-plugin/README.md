@@ -74,7 +74,7 @@ re-read OpenCode logs after new sessions.
 
 ### Verification notes
 
-- `npm test`: 12 test files, 89 tests (server RPC/core, tools/LLM capability detection, GUI
+- `npm test`: 14 test files, 96 tests (server RPC/core, tools/LLM capability detection, GUI
   controllers/pages with mocked host, LLM flows, catalog install, rule trust, thresholds, coverage,
   SDLC scans, PNG export, token usage/burndown + budget persistence).
 - `npm run typecheck`: both the Node server project and the GUI project (shipped
