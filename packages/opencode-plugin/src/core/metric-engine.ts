@@ -506,6 +506,12 @@ export function clearMetrics(): void {
   METRIC_STORE.clear();
 }
 
+export function clearLayerMetrics(layer: 'personal' | 'project'): void {
+  for (const [id, metric] of METRIC_STORE) {
+    if (metric.source === layer) METRIC_STORE.delete(id);
+  }
+}
+
 /* ================================================================== */
 /*  Internal helpers                                                  */
 /* ================================================================== */

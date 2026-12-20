@@ -53,6 +53,7 @@ export function renderRulesPage(ctx: PageContext): UiNode {
   const coverage = root.coverage;
   const trust = root.trust;
   const pending = asArray<{ filePath?: string; layer?: string; preview?: string }>(trust?.pending);
+  const approved = asArray<{ filePath?: string; approvedAt?: number }>(trust?.approved);
   const layers = asArray<{ layer?: string; ruleCount?: number; directory?: string }>(trust?.layers);
   const query = ctx.editors.ruleSearch.Text().trim().toLowerCase();
   const filtered = rules.filter((rule, index) => {
@@ -245,7 +246,7 @@ export function renderRulesPage(ctx: PageContext): UiNode {
           })
         : null,
     ]),
-    pending.length > 0 || layers.length > 0
+    pending.length > 0 || approved.length > 0 || layers.length > 0
       ? section("Local Rules & Trust", [
           layers.length > 0
             ? ui.text(
@@ -281,6 +282,24 @@ export function renderRulesPage(ctx: PageContext): UiNode {
                   entry.preview ? ui.code({ content: entry.preview, language: "markdown", wrap: true, maxLines: 8 }) : null,
                 ]),
               )),
+          approved.length > 0
+            ? ui.col({ gap: 4 }, [
+                ui.text("Approved local rules", { size: 11, weight: "semibold", color: "text-weak" }),
+                ...approved.map((entry, i) =>
+                  ui.row({ key: `approved-rule-${i}`, gap: 6, wrap: true, align: "center" }, [
+                    ui.text(entry.filePath || "Rule file", { size: 11, color: "text-weak", mono: true, wrap: true }),
+                    ui.spacer({ grow: 1 }),
+                    ui.button({
+                      key: `rule-revoke-${i}`,
+                      text: "Revoke",
+                      size: "small",
+                      variant: "ghost",
+                      onPress: () => ctx.actions.revokeRuleFile(entry.filePath ?? ""),
+                    }),
+                  ]),
+                ),
+              ])
+            : null,
           rulesUi.trustMessage ? ui.text(rulesUi.trustMessage, { size: 11, color: "status-success", wrap: true }) : null,
           rulesUi.trustError ? ui.text(rulesUi.trustError, { size: 11, color: "status-danger", wrap: true }) : null,
         ])

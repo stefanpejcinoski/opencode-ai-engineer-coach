@@ -473,6 +473,9 @@ function richResponses() {
             { layer: "personal", filePath: "/tmp/home/.ai-engineer-coach/rules/local-rule.md", preview: "---\nid: local-rule\n---" },
             { layer: "project", filePath: "/tmp/repo/.ai-engineer-coach/rules/project-rule.md", preview: "---\nid: project-rule\n---" },
           ],
+          approved: [
+            { filePath: "/tmp/home/.ai-engineer-coach/rules/approved-rule.md", approvedAt: 1797700000000 },
+          ],
           layers: [
             { layer: "built-in", ruleCount: 45, directory: "bundled" },
             { layer: "personal", ruleCount: 1, directory: "/tmp/home/.ai-engineer-coach/rules" },
@@ -582,6 +585,7 @@ function richResponses() {
     },
     approveRuleFile: { ok: true, json: { output: { ok: true } } },
     rejectRuleFile: { ok: true, json: { output: { ok: true } } },
+    revokeRuleFile: { ok: true, json: { output: { ok: true } } },
     reviewContextFiles: {
       ok: true,
       json: {
@@ -1640,6 +1644,12 @@ describe("GUI mock-data end-to-end", () => {
     await drain(h);
     expect(h.rpcLog.find((call) => call.method === "rejectRuleFile")?.input).toEqual({
       filePath: "/tmp/repo/.ai-engineer-coach/rules/project-rule.md",
+    });
+    tree = panel.render(view, {});
+    findByKey(tree, "rule-revoke-0").args[0].onPress();
+    await drain(h);
+    expect(h.rpcLog.find((call) => call.method === "revokeRuleFile")?.input).toEqual({
+      filePath: "/tmp/home/.ai-engineer-coach/rules/approved-rule.md",
     });
     tree = panel.render(view, {});
     const rulesTable = findNode(

@@ -251,11 +251,18 @@ describe("Rule trust, thresholds, coverage, SDLC and share export", () => {
     process.env.HOME = tmp;
     const workspace = path.join(tmp, "repo");
     fs.mkdirSync(path.join(tmp, ".ai-engineer-coach", "rules"), { recursive: true });
+    fs.mkdirSync(path.join(tmp, ".ai-engineer-coach", "metrics"), { recursive: true });
     fs.mkdirSync(path.join(workspace, ".ai-engineer-coach", "rules"), { recursive: true });
     const personalPath = path.join(tmp, ".ai-engineer-coach", "rules", "personal-rule.md");
     const projectPath = path.join(workspace, ".ai-engineer-coach", "rules", "project-rule.md");
+    const metricPath = path.join(tmp, ".ai-engineer-coach", "metrics", "personal-metric.metric.md");
     fs.writeFileSync(personalPath, ruleMarkdown("personal-rule"), "utf-8");
     fs.writeFileSync(projectPath, ruleMarkdown("project-rule"), "utf-8");
+    fs.writeFileSync(
+      metricPath,
+      "---\nid: personal-metric\nname: Personal Metric\nscope: requests\nversion: 1\n---\n\n# Filter\nmessageLength > 0\n\n# Metric\nratio\n",
+      "utf-8",
+    );
     try {
       const service = fixtureService({
         sources: [copyFixtureDb(tmp)],
@@ -266,16 +273,35 @@ describe("Rule trust, thresholds, coverage, SDLC and share export", () => {
       const pendingPaths = trust.pending.map((entry) => entry.filePath);
       expect(pendingPaths).toContain(personalPath);
       expect(pendingPaths).toContain(projectPath);
+      expect(pendingPaths).toContain(metricPath);
+      expect(trust.pending.find((entry) => entry.filePath === metricPath)?.kind).toBe("metric");
       expect(service.getRules().some((rule) => rule.id === "personal-rule")).toBe(false);
       expect(service.getRules().some((rule) => rule.id === "project-rule")).toBe(false);
 
       await expect(service.approveRuleFile(personalPath)).resolves.toEqual({ ok: true });
       expect(service.getRules().some((rule) => rule.id === "personal-rule")).toBe(true);
       expect(service.getRules().some((rule) => rule.id === "project-rule")).toBe(false);
+      expect(service.getRuleTrust().approved.map((entry) => entry.filePath)).toContain(personalPath);
 
-      expect(service.rejectRuleFile(projectPath)).toEqual({ ok: true });
+      await expect(service.rejectRuleFile(projectPath)).resolves.toEqual({ ok: true });
       expect(service.getRuleTrust().pending.some((entry) => entry.filePath === projectPath)).toBe(false);
       expect(service.getRules().some((rule) => rule.id === "project-rule")).toBe(false);
+      service.sync();
+      expect(service.getRuleTrust().pending.some((entry) => entry.filePath === projectPath)).toBe(false);
+
+      fs.writeFileSync(projectPath, ruleMarkdown("project-rule-changed"), "utf-8");
+      service.sync();
+      expect(service.getRuleTrust().pending.some((entry) => entry.filePath === projectPath)).toBe(true);
+
+      await expect(service.approveRuleFile(metricPath)).resolves.toEqual({ ok: true });
+      expect(service.getMetricList().some((metric) => metric.id === "personal-metric")).toBe(true);
+      await expect(service.revokeRuleFile(metricPath)).resolves.toEqual({ ok: true });
+      expect(service.getMetricList().some((metric) => metric.id === "personal-metric")).toBe(false);
+      expect(service.getRuleTrust().pending.some((entry) => entry.filePath === metricPath)).toBe(true);
+
+      await expect(service.revokeRuleFile(personalPath)).resolves.toEqual({ ok: true });
+      expect(service.getRules().some((rule) => rule.id === "personal-rule")).toBe(false);
+      expect(service.getRuleTrust().pending.some((entry) => entry.filePath === personalPath)).toBe(true);
     } finally {
       process.env.HOME = previousHome;
       fixtureService({ sources: [] });

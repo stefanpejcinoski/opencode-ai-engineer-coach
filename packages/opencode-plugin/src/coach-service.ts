@@ -8,7 +8,9 @@ import { findOpenCodeDirs, parseOpenCodeSessions } from "./core/parser-opencode"
 import {
   getPersonalRulesDir,
   getRuleLayerInfo,
+  loadPersonalMetrics,
   loadPersonalRules,
+  loadProjectMetrics,
   registerAllBuiltinMetrics,
   registerAllBuiltinRules,
 } from "./core/rule-loader";
@@ -25,11 +27,14 @@ import {
 import {
   addPending,
   approve,
+  canonicalApprovalKey,
   clearPending,
   createTrustGate,
   getPending,
   hashContent,
+  listApproved,
   removePending,
+  revoke,
   type TrustMemento,
 } from "./core/rule-trust";
 import { patchThresholds } from "./core/rule-thresholds";
@@ -68,7 +73,7 @@ import {
   validateExpression,
   type FieldInfo,
 } from "./core/dsl/index";
-import { getAllMetrics } from "./core/metric-engine";
+import { clearLayerMetrics, getAllMetrics } from "./core/metric-engine";
 import { compileNaturalLanguageRule } from "./core/rule-compiler";
 import {
   buildSummaryExportFromAnalyzer,
@@ -76,6 +81,8 @@ import {
   renderSummaryJson,
   renderSummaryMarkdown,
 } from "./core/summary-export";
+
+const REJECTED_RULES_KEY = "aiEngineerCoach.ruleTrust.rejected.v1";
 
 function ensureBuiltinLayersLoaded(): void {
   registerAllBuiltinRules();
@@ -323,12 +330,27 @@ export class CoachService {
     });
   }
 
+  private rejectedRuleMap(): Record<string, string> {
+    const raw = this.trustStore.get<Record<string, string>>(REJECTED_RULES_KEY, {});
+    return isRecord(raw) ? (raw as Record<string, string>) : {};
+  }
+
+  private hideRejectedPending(): void {
+    const rejected = this.rejectedRuleMap();
+    for (const entry of getPending()) {
+      if (rejected[canonicalApprovalKey(entry.filePath)] === entry.hash) {
+        removePending(entry.filePath);
+      }
+    }
+  }
+
   private reloadLocalRules(): void {
     clearPending();
     const gate = createTrustGate(this.trustStore);
     loadPersonalRules(gate);
     clearLayerRules("project");
-    for (const root of this.workspaceRoots()) {
+    const roots = this.workspaceRoots();
+    for (const root of roots) {
       const dir = path.join(root, ".ai-engineer-coach", "rules");
       let files: string[];
       try {
@@ -356,6 +378,11 @@ export class CoachService {
         }
       }
     }
+    clearLayerMetrics("personal");
+    loadPersonalMetrics(gate);
+    clearLayerMetrics("project");
+    for (const root of roots) loadProjectMetrics(root, gate);
+    this.hideRejectedPending();
   }
 
   getAnalyzer(): Analyzer | null {
@@ -935,6 +962,10 @@ export class CoachService {
         hash: entry.hash,
         preview: entry.content.slice(0, 400),
       })),
+      approved: Object.entries(listApproved(this.trustStore)).map(([filePath, entry]) => ({
+        filePath,
+        approvedAt: entry.approvedAt,
+      })),
       layers: getRuleLayerInfo(this.workspaceRoots()[0]),
     };
   }
@@ -943,15 +974,32 @@ export class CoachService {
     const entry = getPending().find((item) => item.filePath === filePath);
     if (!entry) return { ok: false, error: "No pending rule file with that path" };
     await approve(this.trustStore, entry.filePath, entry.content);
+    const rejected = this.rejectedRuleMap();
+    if (canonicalApprovalKey(entry.filePath) in rejected) {
+      delete rejected[canonicalApprovalKey(entry.filePath)];
+      await this.trustStore.update(REJECTED_RULES_KEY, rejected);
+    }
     removePending(entry.filePath);
     this.reloadLocalRules();
     return { ok: true };
   }
 
-  rejectRuleFile(filePath: string): { ok: boolean; error?: string } {
+  async rejectRuleFile(filePath: string): Promise<{ ok: boolean; error?: string }> {
     const entry = getPending().find((item) => item.filePath === filePath);
     if (!entry) return { ok: false, error: "No pending rule file with that path" };
+    const rejected = this.rejectedRuleMap();
+    rejected[canonicalApprovalKey(entry.filePath)] = entry.hash;
+    await this.trustStore.update(REJECTED_RULES_KEY, rejected);
     removePending(entry.filePath);
+    return { ok: true };
+  }
+
+  async revokeRuleFile(filePath: string): Promise<{ ok: boolean; error?: string }> {
+    if (!isString(filePath) || !filePath.trim()) {
+      return { ok: false, error: "Invalid rule file path" };
+    }
+    await revoke(this.trustStore, filePath);
+    this.reloadLocalRules();
     return { ok: true };
   }
 

@@ -119,6 +119,7 @@ export const CoachRpc = Rpc.define({
     getRuleTrust: { input: anyInput, output: anyObject },
     approveRuleFile: { input: anyInput, output: anyObject },
     rejectRuleFile: { input: anyInput, output: anyObject },
+    revokeRuleFile: { input: anyInput, output: anyObject },
     updateRuleThreshold: { input: anyInput, output: anyObject },
     getRuleCoverage: { input: anyInput, output: anyObject },
     getSdlcToolAnalysis: { input: anyInput, output: anyObject },

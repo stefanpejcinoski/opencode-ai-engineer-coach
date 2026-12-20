@@ -95,6 +95,7 @@ describe("server plugin", () => {
         "getRuleTrust",
         "approveRuleFile",
         "rejectRuleFile",
+        "revokeRuleFile",
         "updateRuleThreshold",
         "getRuleCoverage",
         "getSdlcToolAnalysis",

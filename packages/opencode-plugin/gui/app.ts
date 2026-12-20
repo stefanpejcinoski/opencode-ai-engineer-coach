@@ -105,6 +105,7 @@ export interface AppActions {
   installCatalogItem(path: string, kind: string | undefined, title: string | undefined): void;
   approveRuleFile(filePath: string): void;
   rejectRuleFile(filePath: string): void;
+  revokeRuleFile(filePath: string): void;
   exportShareCard(): void;
   selectContextWorkspace(workspaceId: string): void;
 }
@@ -892,6 +893,21 @@ export function createCoachApp(options: AppOptions): CoachApp {
           uiState.rules.trustMessage = result.ok ? "Rule rejected." : result.error ?? "Rejection failed.";
           if (result.ok) {
             options.system?.Toast?.("Rule rejected", filePath, "success");
+            options.controller.invalidatePage("rules");
+          }
+        } catch (error) {
+          uiState.rules.trustError = messageOf(error);
+        }
+        bump();
+      });
+    },
+    revokeRuleFile(filePath) {
+      options.spawn(async () => {
+        try {
+          const result = await options.rpc<{ ok?: boolean; error?: string }>("revokeRuleFile", { filePath });
+          uiState.rules.trustMessage = result.ok ? "Rule approval revoked." : result.error ?? "Revoke failed.";
+          if (result.ok) {
+            options.system?.Toast?.("Rule approval revoked", filePath, "success");
             options.controller.invalidatePage("rules");
           }
         } catch (error) {

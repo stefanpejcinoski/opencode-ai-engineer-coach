@@ -153,6 +153,10 @@ export default Plugin.define({
         const filePath = asRecord(input).filePath;
         return service.rejectRuleFile(typeof filePath === "string" ? filePath : "");
       },
+      revokeRuleFile: async (input: unknown) => {
+        const filePath = asRecord(input).filePath;
+        return service.revokeRuleFile(typeof filePath === "string" ? filePath : "");
+      },
       updateRuleThreshold: async (input: unknown) => {
         const rec = asRecord(input);
         const ruleId = typeof rec.ruleId === "string" ? rec.ruleId : "";

@@ -792,8 +792,14 @@ export interface RuleLayerInfo {
   ruleCount?: number;
 }
 
+export interface ApprovedRuleFile {
+  filePath?: string;
+  approvedAt?: number;
+}
+
 export interface RuleTrustData {
   pending?: PendingRuleFile[];
+  approved?: ApprovedRuleFile[];
   layers?: RuleLayerInfo[];
 }
 
