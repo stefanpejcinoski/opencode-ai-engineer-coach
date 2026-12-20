@@ -25,6 +25,7 @@ import type {
   WorkspaceContextSessions,
 } from "./data-types";
 import { errorView, loadingView } from "./components";
+import type { AppPreferences, AppSystem } from "./host-types";
 import { renderDashboardPage } from "./page-dashboard";
 import { renderTimelinePage } from "./page-timeline";
 import { renderMomentsPage } from "./page-moments";
@@ -44,6 +45,10 @@ export type LevelTab = "learning" | "achievements" | "sdlc" | "share";
 export type OutputTab = "code" | "tokens" | "burndown";
 export type PlaygroundScope = "requests" | "sessions";
 
+const CONTEXT_TABS: ContextTab[] = ["quality", "management", "cache", "token-types"];
+const LEVEL_TABS: LevelTab[] = ["learning", "achievements", "sdlc", "share"];
+const OUTPUT_TABS: OutputTab[] = ["code", "tokens", "burndown"];
+
 export interface AppEditors {
   ruleSearch: Editor;
   ruleSource: Editor;
@@ -52,11 +57,6 @@ export interface AppEditors {
   playgroundNl: Editor;
   explorerSearch: Editor;
   tokenBudget: Editor;
-}
-
-export interface AppSystem {
-  CopyText(text: string): void;
-  OpenExternal(url: string): void;
 }
 
 export interface AppOptions {
@@ -255,6 +255,19 @@ function initialUiState(): CoachUiState {
 export function createCoachApp(options: AppOptions): CoachApp {
   const now = options.now ?? (() => Date.now());
   const uiState = initialUiState();
+  const preferences = options.system?.Preferences;
+  const savedContextTab = preferences?.get<string>("contextTab", uiState.contextTab);
+  if (savedContextTab && CONTEXT_TABS.includes(savedContextTab as ContextTab)) {
+    uiState.contextTab = savedContextTab as ContextTab;
+  }
+  const savedLevelTab = preferences?.get<string>("levelTab", uiState.levelTab);
+  if (savedLevelTab && LEVEL_TABS.includes(savedLevelTab as LevelTab)) {
+    uiState.levelTab = savedLevelTab as LevelTab;
+  }
+  const savedOutputTab = preferences?.get<string>("outputTab", uiState.outputTab);
+  if (savedOutputTab && OUTPUT_TABS.includes(savedOutputTab as OutputTab)) {
+    uiState.outputTab = savedOutputTab as OutputTab;
+  }
   let ruleActionSeq = 0;
   let exprSeq = 0;
   let explorerSeq = 0;
@@ -295,6 +308,7 @@ export function createCoachApp(options: AppOptions): CoachApp {
   const actions: AppActions = {
     navigate(page, group) {
       if (group !== undefined) uiState.activeGroup = group;
+      preferences?.set("page", page);
       uiState.revision += 1;
       if (options.controller.state().page === page) {
         options.onChange();
@@ -324,14 +338,17 @@ export function createCoachApp(options: AppOptions): CoachApp {
     },
     setContextTab(tab) {
       uiState.contextTab = tab;
+      preferences?.set("contextTab", tab);
       bump();
     },
     setLevelTab(tab) {
       uiState.levelTab = tab;
+      preferences?.set("levelTab", tab);
       bump();
     },
     setOutputTab(tab) {
       uiState.outputTab = tab;
+      preferences?.set("outputTab", tab);
       bump();
     },
     saveTokenBudget(raw) {
@@ -759,6 +776,7 @@ export function createCoachApp(options: AppOptions): CoachApp {
           if (result.ok) {
             uiState.rules.thresholdMessage = `Threshold ${key} updated.`;
             if (result.source) options.editors.ruleSource.SetText(result.source);
+            options.system?.Toast?.("Threshold updated", `${key} = ${value}`, "success");
             options.controller.invalidatePage("rules");
           } else {
             uiState.rules.thresholdMessage = result.error ?? "Threshold update failed.";
@@ -829,6 +847,9 @@ export function createCoachApp(options: AppOptions): CoachApp {
           uiState.skills.catalogMessage = result.ok
             ? `Installed to ${result.path ?? "OpenCode skills"}`
             : result.error ?? "Install failed.";
+          if (result.ok) {
+            options.system?.Toast?.("Catalog item installed", result.path ?? "OpenCode skills", "success");
+          }
         } catch (error) {
           uiState.skills.catalogMessage = messageOf(error);
         }
@@ -840,7 +861,10 @@ export function createCoachApp(options: AppOptions): CoachApp {
         try {
           const result = await options.rpc<{ ok?: boolean; error?: string }>("approveRuleFile", { filePath });
           uiState.rules.trustMessage = result.ok ? "Rule approved." : result.error ?? "Approval failed.";
-          if (result.ok) options.controller.invalidatePage("rules");
+          if (result.ok) {
+            options.system?.Toast?.("Rule approved", filePath, "success");
+            options.controller.invalidatePage("rules");
+          }
         } catch (error) {
           uiState.rules.trustError = messageOf(error);
         }
@@ -849,10 +873,27 @@ export function createCoachApp(options: AppOptions): CoachApp {
     },
     rejectRuleFile(filePath) {
       options.spawn(async () => {
+        const confirm = options.system?.Confirm;
+        if (confirm) {
+          let ok = false;
+          try {
+            ok = await confirm({
+              title: "Reject rule file?",
+              message: `Keep ${filePath} blocked until its contents change.`,
+              confirmLabel: "Reject",
+            });
+          } catch {
+            ok = false;
+          }
+          if (!ok) return;
+        }
         try {
           const result = await options.rpc<{ ok?: boolean; error?: string }>("rejectRuleFile", { filePath });
           uiState.rules.trustMessage = result.ok ? "Rule rejected." : result.error ?? "Rejection failed.";
-          if (result.ok) options.controller.invalidatePage("rules");
+          if (result.ok) {
+            options.system?.Toast?.("Rule rejected", filePath, "success");
+            options.controller.invalidatePage("rules");
+          }
         } catch (error) {
           uiState.rules.trustError = messageOf(error);
         }
@@ -870,6 +911,7 @@ export function createCoachApp(options: AppOptions): CoachApp {
           if (result.ok) {
             uiState.level.shareStatus = "done";
             uiState.level.shareMessage = result.path ? `PNG card saved to ${result.path}` : "PNG card exported.";
+            options.system?.Toast?.("PNG card saved", result.path ?? "Share card exported", "success");
           } else {
             uiState.level.shareStatus = "error";
             uiState.level.shareError = result.error ?? "Export failed.";

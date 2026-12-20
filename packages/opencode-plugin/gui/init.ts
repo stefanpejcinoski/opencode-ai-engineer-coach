@@ -1,9 +1,18 @@
 import plugin from "@opencode/plugin";
 import { createCoachApp, type AppEditors } from "./app";
-import { coachBusy } from "./app-model";
+import { coachBusy, isCoachPage } from "./app-model";
+import { createHostSystem } from "./host";
 import { rpcClient } from "./rpc";
 import { createCoachController } from "./shell-controller";
 import { defaultOpenTarget } from "./view-model";
+
+function optionalService<T>(get: () => T): T | undefined {
+  try {
+    return get();
+  } catch {
+    return undefined;
+  }
+}
 
 export default plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server");
@@ -11,6 +20,12 @@ export default plugin.defineWindow((ctx) => {
   const Windows = ctx.GetService("Windows");
   const Sessions = ctx.GetService("Sessions");
   const System = ctx.GetService("System");
+  const hostSystem = createHostSystem({
+    system: System,
+    store: optionalService(() => ctx.GetService("Store")),
+    dialog: optionalService(() => ctx.GetService("Dialog")),
+    toast: optionalService(() => ctx.GetService("Toast")),
+  });
 
   const signal = ctx.CreateSignal();
   const bump = () => {
@@ -46,8 +61,13 @@ export default plugin.defineWindow((ctx) => {
     spawn,
     rpc: rpcClient(Server),
     onChange: bump,
-    system: System,
+    system: hostSystem,
   });
+
+  const savedPage = hostSystem.Preferences?.get<string>("page", "dashboard");
+  if (savedPage && isCoachPage(savedPage) && savedPage !== "dashboard") {
+    controller.setPage(savedPage);
+  }
 
   function renderSurface(view: View): UiNode {
     if (!Server.IsLocal()) {

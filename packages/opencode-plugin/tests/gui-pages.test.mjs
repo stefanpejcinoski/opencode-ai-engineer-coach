@@ -930,7 +930,7 @@ function makeHarness(options = {}) {
         case "Sessions":
           return { Routed: () => null };
         case "System":
-          return { CopyText: copyText, OpenExternal: openExternal };
+          return { CopyText: copyText, OpenExternal: openExternal, ...(options.system ?? {}) };
         default:
           throw new Error(`unknown service ${name}`);
       }
@@ -1581,6 +1581,39 @@ describe("GUI mock-data end-to-end", () => {
     expect(json(tree)).toContain("Playwright");
     expect(json(tree)).toContain("TypeScript, Rust");
     expect(json(tree)).toContain("Prompt maturity");
+  });
+
+  it("restores and persists view preferences through the host adapter", async () => {
+    const saved = { contextTab: "management", levelTab: "share", outputTab: "tokens" };
+    const preferences = {
+      get: (name, fallback) => (name in saved ? saved[name] : fallback),
+      set: (name, value) => {
+        saved[name] = value;
+      },
+    };
+    const h = makeHarness({ system: { Preferences: preferences } });
+    const panel = h.registrations.panels[0];
+    panel.render(view, {});
+    await drain(h);
+    let tree = panel.render(view, {});
+
+    findButton(tree, "Output").args[0].onPress();
+    await drain(h);
+    tree = panel.render(view, {});
+    expect(findByKey(tree, "output-tabs").args[0].value).toBe("tokens");
+    expect(saved.page).toBe("output");
+    changeTab(panel, view, "output-tabs", "burndown");
+    expect(saved.outputTab).toBe("burndown");
+
+    findButton(tree, "Context Health").args[0].onPress();
+    await drain(h);
+    tree = panel.render(view, {});
+    expect(findByKey(tree, "context-tabs").args[0].value).toBe("management");
+
+    findButton(tree, "Level Up").args[0].onPress();
+    await drain(h);
+    tree = panel.render(view, {});
+    expect(findByKey(tree, "levelup-tabs").args[0].value).toBe("share");
   });
 
   it("exercises rule trust/threshold/explain, catalog install, context review/drilldown, and learning/share actions", async () => {
