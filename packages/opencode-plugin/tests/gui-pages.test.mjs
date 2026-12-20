@@ -658,6 +658,28 @@ function richResponses() {
         },
       },
     },
+    generateLearningResources: {
+      ok: true,
+      json: {
+        output: {
+          usedLlm: false,
+          resources: [
+            {
+              title: "OpenAI Prompt Engineering Guide",
+              url: "https://platform.openai.com/docs/guides/prompt-engineering",
+              type: "Concept",
+              reason: "Directly addresses repeated prompts.",
+            },
+            {
+              title: "Unsafe Resource",
+              url: "javascript:alert(1)",
+              type: "Concept",
+              reason: "Should not open.",
+            },
+          ],
+        },
+      },
+    },
     getLevelUpData: {
       ok: true,
       json: {
@@ -694,6 +716,7 @@ function makeHarness(options = {}) {
   const spawned = [];
   const editors = [];
   const copyText = vi.fn();
+  const openExternal = vi.fn();
   const responses = options.responses ?? richResponses();
   let local = true;
   const ctx = {
@@ -717,7 +740,7 @@ function makeHarness(options = {}) {
         case "Sessions":
           return { Routed: () => null };
         case "System":
-          return { CopyText: copyText };
+          return { CopyText: copyText, OpenExternal: openExternal };
         default:
           throw new Error(`unknown service ${name}`);
       }
@@ -739,7 +762,7 @@ function makeHarness(options = {}) {
     },
   };
   setupWindow(ctx);
-  return { registrations, rpcLog, spawned, editors, copyText, responses };
+  return { registrations, rpcLog, spawned, editors, copyText, openExternal, responses };
 }
 
 const view = { Memo: (_key, _version, build) => build() };
@@ -1063,6 +1086,35 @@ describe("GUI populated pages", () => {
     const openedFields = findNode(tree, (node) => node.type === "collapsible" && node.args?.[0]?.key === "ref-fields");
     expect(openedFields.args[0].open).toBe(true);
     expect(json(tree)).toContain("messageLength");
+  });
+
+  it("opens learning resource URLs when their cards are clicked", async () => {
+    const responses = richResponses();
+    responses.getCapabilities = { ok: true, json: { output: { host: "desktop", llm: true } } };
+    const h = makeHarness({ responses });
+    const panel = h.registrations.panels[0];
+    panel.render(view, {});
+    await drain(h);
+
+    let tree = panel.render(view, {});
+    findButton(tree, "Level Up").args[0].onPress();
+    await drain(h);
+    tree = panel.render(view, {});
+    findButton(tree, "Find learning resources").args[0].onPress();
+    await drain(h);
+
+    tree = panel.render(view, {});
+    const first = findNode(tree, (node) => node.type === "frame" && node.args?.[0]?.key === "resource-0");
+    expect(first).not.toBeNull();
+    expect(first.args[0].cursor).toBe("pointer");
+    expect(first.args[0].role).toBe("link");
+    expect(json(first)).toContain("OpenAI Prompt Engineering Guide");
+    first.args[0].onPress();
+    expect(h.openExternal).toHaveBeenCalledWith("https://platform.openai.com/docs/guides/prompt-engineering");
+
+    const second = findNode(panel.render(view, {}), (node) => node.type === "frame" && node.args?.[0]?.key === "resource-1");
+    second.args[0].onPress();
+    expect(h.openExternal).toHaveBeenCalledTimes(1);
   });
 
   it("explores data fields and copies skill drafts", async () => {

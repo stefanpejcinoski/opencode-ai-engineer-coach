@@ -109,14 +109,29 @@ function learningTab(ctx: PageContext, d: Partial<LevelUpData>): (UiNode | null)
     resources.length > 0
       ? section("Learning Resources", [
           ui.col({ gap: 6 }, resources.map((resource, i) =>
-            ui.frame({ key: `resource-${i}`, direction: "col", gap: 2, pad: 10, fill: "surface-1", border: "border-weak", radius: 8 }, [
-              ui.row({ gap: 6, wrap: true, align: "center" }, [
-                ui.text(resource.title ?? "Resource", { size: 12, weight: "semibold", color: "text-strong", wrap: true }),
-                resource.type ? ui.badge({ text: resource.type, variant: "subtle" }) : null,
-              ]),
-              resource.url ? ui.text(resource.url, { size: 11, color: "status-info", wrap: true }) : null,
-              resource.reason ? ui.text(resource.reason, { size: 11, color: "text-weak", wrap: true }) : null,
-            ]),
+            ui.frame(
+              {
+                key: `resource-${i}`,
+                direction: "col",
+                gap: 2,
+                pad: 10,
+                fill: "surface-1",
+                border: "border-weak",
+                radius: 8,
+                cursor: resource.url ? "pointer" : undefined,
+                role: resource.url ? "link" : undefined,
+                help: resource.url ? "Open in browser" : undefined,
+                onPress: resource.url ? () => ctx.actions.openExternal(resource.url ?? "") : undefined,
+              },
+              [
+                ui.row({ gap: 6, wrap: true, align: "center" }, [
+                  ui.text(resource.title ?? "Resource", { size: 12, weight: "semibold", color: "text-strong", wrap: true }),
+                  resource.type ? ui.badge({ text: resource.type, variant: "subtle" }) : null,
+                ]),
+                resource.url ? ui.text(`${resource.url} ↗`, { size: 11, color: "status-info", wrap: true }) : null,
+                resource.reason ? ui.text(resource.reason, { size: 11, color: "text-weak", wrap: true }) : null,
+              ],
+            ),
           )),
         ])
       : levelUi.resourcesStatus === "loading"

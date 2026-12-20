@@ -56,6 +56,7 @@ export interface AppEditors {
 
 export interface AppSystem {
   CopyText(text: string): void;
+  OpenExternal(url: string): void;
 }
 
 export interface AppOptions {
@@ -93,6 +94,7 @@ export interface AppActions {
   toggleRefPanel(panel: "fields" | "functions" | "metrics", open: boolean): void;
   selectExplorerField(name: string): void;
   copyText(id: string, text: string): void;
+  openExternal(url: string): void;
   generateQuiz(): void;
   generateResources(): void;
   explainRule(): void;
@@ -678,6 +680,11 @@ export function createCoachApp(options: AppOptions): CoachApp {
       options.system?.CopyText(text);
       uiState.copied[id] = true;
       bump();
+    },
+    openExternal(url) {
+      const target = url.trim();
+      if (!/^https?:\/\//i.test(target)) return;
+      options.system?.OpenExternal(target);
     },
     generateQuiz() {
       uiState.level.quizStatus = "loading";

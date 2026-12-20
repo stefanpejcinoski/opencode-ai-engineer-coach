@@ -276,7 +276,7 @@ function makeHarness(options = {}) {
         case "Sessions":
           return { Routed: () => routed };
         case "System":
-          return { CopyText: copyText };
+          return { CopyText: copyText, OpenExternal: vi.fn() };
         default:
           throw new Error(`unknown service ${name}`);
       }

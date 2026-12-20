@@ -830,9 +830,12 @@ def main() -> int:
             "learning resources",
             timeout=120,
         )
-        if not any(el.get("key") == "resource-0" for el in resource_elements):
+        resource_card = next((el for el in resource_elements if el.get("key") == "resource-0"), None)
+        if resource_card is None:
             raise QaError(f"Learning resources did not render: {texts(resource_elements)[-20:]}")
-        checks.append("learning quiz and resource generation return results")
+        if resource_card.get("role") != "link":
+            raise QaError(f"Learning resource card is not a link: {resource_card}")
+        checks.append("learning quiz and resource generation return clickable resource cards")
         for tab_key, markers, label in [
             ("tab-achievements", ["XP", "unlocked"], "achievements"),
             ("tab-sdlc", ["Agentic SDLC Score", "Work Type Distribution", "MCP Servers"], "sdlc"),
