@@ -64,6 +64,7 @@ describe("server plugin", () => {
         "getTimelineData",
         "getCuriosity",
         "getContextHealth",
+        "getWorkspaceContextSessions",
         "getImageGallery",
         "getInsights",
         "getFlowState",

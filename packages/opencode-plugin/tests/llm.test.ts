@@ -55,6 +55,12 @@ describe("LLM helper", () => {
       model: { providerID: "other", id: "model-x" },
     });
 
+    await generateCoachText(configured, "use key sk-123456789012345678901234567890");
+    expect(text).toHaveBeenLastCalledWith({
+      prompt: "use key [REDACTED:api-key]",
+      model: { providerID: "other", id: "model-x" },
+    });
+
     await expect(generateCoachText(makeCtx({ experimental: {} }), "x")).rejects.toThrow(/unavailable/);
   });
 });

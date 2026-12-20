@@ -102,7 +102,7 @@ side panel; without one it opens the detached dashboard window.
 ```bash
 cd packages/opencode-plugin
 npm install
-npm test        # 12 test files, 86 tests
+npm test        # 12 test files, 89 tests
 npm run typecheck  # Node server + native GUI projects
 ```
 
@@ -117,6 +117,9 @@ Interactive GUI click-through:
 ```bash
 python3 scripts/qa/coach_clickthrough.py   # see docs/qa/interactive-click-through.md
 ```
+
+PRD parity audit and gap specs are tracked in
+`docs/superpowers/specs/2026-12-20-prd-parity-gap-spec.md`.
 
 No build step is required: OpenCode loads the TypeScript server and GUI parts directly.
 

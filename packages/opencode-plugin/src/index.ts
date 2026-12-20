@@ -70,6 +70,7 @@ export default Plugin.define({
         service.getCuriosity(validateCuriosityFilter(input)),
       getContextHealth: async (input: unknown) =>
         service.getContextHealth(validateDateFilter(input)),
+      getWorkspaceContextSessions: async (input: unknown) => service.getWorkspaceContextSessions(input),
       getImageGallery: async (input: unknown) =>
         service.getImageGallery(validateDateFilter(input)),
       getInsights: async (input: unknown) => service.getInsights(validateDateFilter(input)),

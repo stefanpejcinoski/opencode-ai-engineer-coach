@@ -796,14 +796,17 @@ def main() -> int:
         if not row_keys:
             raise QaError("No context management workspace row available for session drilldown")
         click_key(client, coach_window, row_keys[0])
-        wait_tree(
+        drilldown_elements = wait_tree(
             client,
             coach_window,
-            lambda els: contains_any(texts(els), ["Session Drilldown"]),
+            lambda els: contains_any(texts(els), ["Session Drilldown"])
+            and any("ses_" in t for t in texts(els)),
             "context session drilldown",
             timeout=30,
         )
-        checks.append("context health workspace session drilldown opens")
+        if contains_any(texts(drilldown_elements), ["getWorkspaceContextSessions", "No session context details"]):
+            raise QaError(f"Context session drilldown failed: {texts(drilldown_elements)[-20:]}")
+        checks.append("context health workspace session drilldown loads real sessions")
         checks.append("context health tabs render with no harness tables/labels")
 
         # Level Up tabs

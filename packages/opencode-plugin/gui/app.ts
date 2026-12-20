@@ -683,7 +683,9 @@ export function createCoachApp(options: AppOptions): CoachApp {
     },
     openExternal(url) {
       const target = url.trim();
-      if (!/^https?:\/\//i.test(target)) return;
+      if (!/^https:\/\/[^\s/?#]+(?:[/?#]|$)/i.test(target) || /[\u0000-\u001f]/.test(target)) return;
+      const authority = target.slice("https://".length).split(/[/?#]/, 1)[0];
+      if (!authority || authority.includes("@")) return;
       options.system?.OpenExternal(target);
     },
     generateQuiz() {

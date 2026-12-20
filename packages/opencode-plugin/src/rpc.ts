@@ -88,6 +88,7 @@ export const CoachRpc = Rpc.define({
     getTimelineData: filterMethod,
     getCuriosity: filterMethod,
     getContextHealth: filterMethod,
+    getWorkspaceContextSessions: { input: anyInput, output: anyObject },
     getImageGallery: filterMethod,
     getInsights: filterMethod,
     getFlowState: filterMethod,

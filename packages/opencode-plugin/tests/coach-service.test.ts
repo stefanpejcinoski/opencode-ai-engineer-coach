@@ -387,6 +387,14 @@ describe("CoachService", () => {
     expect(() => service.getSummaryExport({ fromDate: "2026-02-30" })).toThrow(/fromDate/);
   });
 
+  it("loads workspace context session drilldowns and validates workspaceId", () => {
+    const service = fixtureService([legacyDb]);
+    const drilldown = service.getWorkspaceContextSessions({ workspaceId: "alpha" });
+    expect(drilldown.workspaceName).toBe("alpha");
+    expect(drilldown.sessions[0]).toMatchObject({ sessionId: "ses-a", harness: "OpenCode" });
+    expect(() => service.getWorkspaceContextSessions({})).toThrow(/workspaceId/);
+  });
+
   it("persists a monthly token budget and applies it to burndown", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "coach-token-budget-"));
     try {

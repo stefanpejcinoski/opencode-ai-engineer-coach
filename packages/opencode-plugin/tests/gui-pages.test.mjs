@@ -141,6 +141,35 @@ function richResponses() {
                 patternCount: 1,
                 failedRules: [],
               },
+              {
+                group: "session-hygiene",
+                score: 74,
+                wowPct: -3,
+                momPct: 1,
+                topIssue: "Too many late-night prompts",
+                improvements: [],
+                patternCount: 2,
+                failedRules: [],
+              },
+              {
+                group: "code-review",
+                score: 92,
+                wowPct: 0,
+                momPct: 0,
+                improvements: ["All checks passing -- no anti-patterns detected."],
+                patternCount: 0,
+                failedRules: [],
+              },
+              {
+                group: "tool-mastery",
+                score: 68,
+                wowPct: 6,
+                momPct: -4,
+                topIssue: "Use tools more",
+                improvements: [],
+                patternCount: 1,
+                failedRules: [{ ruleId: "broken", ruleName: "Broken Rule", group: "tool-mastery", error: "parse error" }],
+              },
             ],
           },
           recommendations: [
@@ -169,8 +198,8 @@ function richResponses() {
               model: "gpt-5",
               parent: -1,
               turns: [
-                { t: 1766000000000, d: 60000, k: "you", tok: 120 },
-                { t: 1766000060000, d: 90000, k: "agent", sub: 1, comp: true, tok: 80, w: [{ s: 1766000060000, e: 1766000070000, k: "permission", a: true }] },
+                { t: 1797465600000, d: 60000, k: "you", tok: 120 },
+                { t: 1797465660000, d: 90000, k: "agent", sub: 1, comp: true, tok: 80, w: [{ s: 1797465660000, e: 1797465670000, k: "permission", a: true }] },
               ],
             },
             {
@@ -179,12 +208,12 @@ function richResponses() {
               repo: "repo",
               model: "gpt-5",
               parent: 0,
-              turns: [{ t: 1766000100000, d: 30000, k: "you" }],
+              turns: [{ t: 1797465700000, d: 30000, k: "you" }],
             },
           ],
           forkedSessions: 1,
-          from: 1765900000000,
-          to: 1766100000000,
+          from: 1797400000000,
+          to: 1797600000000,
         },
       },
     },
@@ -202,6 +231,7 @@ function richResponses() {
               promptExcerpt: "Look at this screenshot",
               aiLoc: 12,
               editedFiles: ["src/a.ts"],
+              src: "file:///tmp/moment.png",
             },
           ],
           stories: [{ sessionId: "s1", workspace: "repo", date: "2026-12-18", model: "gpt-5", totalImages: 2, totalAiLoc: 12 }],
@@ -289,11 +319,11 @@ function richResponses() {
             projected: 692771223,
             dailyConsumption: {
               labels: ["1", "2", "3"],
-              values: [0, 100, 200],
-              cumulative: [0, 100, 300],
+              values: [0, 200000000, 246949176],
+              cumulative: [0, 200000000, 446949176],
             },
-            projectedLine: [0, 100, 200],
-            budgetLine: [1000, 1000, 1000],
+            projectedLine: [0, 300000000, 692771223],
+            budgetLine: [1000000000, 1000000000, 1000000000],
             status: "on-track",
             recommendation: "Healthy usage.",
             safeDailyBudget: 40000000,
@@ -341,8 +371,8 @@ function richResponses() {
             weekdayReqs: 6,
             weekendReqs: 1,
             hours: Array.from({ length: 24 }, (_, i) => (i === 10 ? 4 : 0)),
-            weekdayHours: Array.from({ length: 24 }, () => 0),
-            weekendHours: Array.from({ length: 24 }, () => 0),
+            weekdayHours: Array.from({ length: 24 }, (_, i) => (i === 10 ? 3 : i === 11 ? 1 : 0)),
+            weekendHours: Array.from({ length: 24 }, (_, i) => (i === 10 ? 1 : 0)),
             avgStartHour: 9,
             avgEndHour: 17,
             avgSpanHours: 8,
@@ -398,7 +428,12 @@ function richResponses() {
             },
           ],
           totalOccurrences: 4,
-          groupScores: [{ group: "prompt-quality", score: 86, wowPct: 4, momPct: -2, patternCount: 1, failedRules: [] }],
+          groupScores: [
+            { group: "prompt-quality", score: 86, wowPct: 4, momPct: -2, patternCount: 1, failedRules: [] },
+            { group: "session-hygiene", score: 74, wowPct: -3, momPct: 1, patternCount: 2, failedRules: [] },
+            { group: "code-review", score: 92, wowPct: 0, momPct: 0, patternCount: 0, failedRules: [] },
+            { group: "tool-mastery", score: 68, wowPct: 6, momPct: -4, patternCount: 1, failedRules: [] },
+          ],
           failedRules: [{ ruleId: "broken", ruleName: "Broken Rule", group: "tool-mastery", error: "parse error" }],
           curiosityTier: "insufficient",
         },
@@ -416,6 +451,7 @@ function richResponses() {
             scope: "requests",
             source: "built-in",
             description: "Detects lazy prompts",
+            thresholds: { minChars: 30, maxChars: 80 },
           },
           {
             id: "yolo-mode",
@@ -427,6 +463,38 @@ function richResponses() {
             description: "Auto-approves commands",
           },
         ],
+      },
+    },
+    getRuleTrust: {
+      ok: true,
+      json: {
+        output: {
+          pending: [
+            { layer: "personal", filePath: "/tmp/home/.ai-engineer-coach/rules/local-rule.md", preview: "---\nid: local-rule\n---" },
+            { layer: "project", filePath: "/tmp/repo/.ai-engineer-coach/rules/project-rule.md", preview: "---\nid: project-rule\n---" },
+          ],
+          layers: [
+            { layer: "built-in", ruleCount: 45, directory: "bundled" },
+            { layer: "personal", ruleCount: 1, directory: "/tmp/home/.ai-engineer-coach/rules" },
+            { layer: "project", ruleCount: 1, directory: "/tmp/repo/.ai-engineer-coach/rules" },
+          ],
+        },
+      },
+    },
+    getRuleCoverage: {
+      ok: true,
+      json: {
+        output: {
+          rules: [
+            { id: "lazy-prompting", name: "Lazy Prompting", group: "prompt-quality" },
+            { id: "yolo-mode", name: "YOLO Mode", group: "tool-mastery" },
+          ],
+          workspaces: ["repo", "other"],
+          matrix: {
+            "lazy-prompting": { repo: 4, other: 0 },
+            "yolo-mode": { repo: 1, other: 2 },
+          },
+        },
       },
     },
     getFieldSchema: { ok: true, json: { output: { fields: [{ name: "messageLength", type: "number", scope: "request", description: "Message length" }] } } },
@@ -500,6 +568,64 @@ function richResponses() {
         },
       },
     },
+    installCatalogItem: {
+      ok: true,
+      json: { output: { ok: true, path: "/tmp/home/.config/opencode/instructions/context7.md" } },
+    },
+    explainRule: {
+      ok: true,
+      json: { output: { ok: true, explanation: "Short prompts reduce task context.", usedLlm: false } },
+    },
+    updateRuleThreshold: {
+      ok: true,
+      json: { output: { ok: true, source: "# Lazy Prompting updated\n" } },
+    },
+    approveRuleFile: { ok: true, json: { output: { ok: true } } },
+    rejectRuleFile: { ok: true, json: { output: { ok: true } } },
+    reviewContextFiles: {
+      ok: true,
+      json: {
+        output: {
+          reviews: [
+            {
+              workspaceId: "repo",
+              workspaceName: "repo",
+              overallGrade: "B",
+              overallScore: 82,
+              summary: "Clear instructions with room for examples.",
+              findings: [
+                { category: "clarity", severity: "good", file: "AGENTS.md", finding: "Clear purpose", suggestion: "Keep it concise" },
+              ],
+            },
+          ],
+        },
+      },
+    },
+    exportShareCard: {
+      ok: true,
+      json: { output: { ok: true, path: "/tmp/ai-engineer-coach-share-2026-12-20.png" } },
+    },
+    getWorkspaceContextSessions: {
+      ok: true,
+      json: {
+        output: {
+          workspaceName: "repo",
+          sessions: [
+            {
+              sessionId: "ses-1",
+              date: "2026-12-18",
+              requestCount: 4,
+              requestsWithTokens: 3,
+              avgUtilization: 30,
+              peakUtilization: 50,
+              compactionCount: 1,
+              score: 76,
+              verdict: "optimal",
+            },
+          ],
+        },
+      },
+    },
     getContextHealth: {
       ok: true,
       json: {
@@ -553,6 +679,7 @@ function richResponses() {
             thresholds: { optimalUtilization: 50, limitedUtilization: 80 },
             workspaces: [
               {
+                workspaceId: "ws-1",
                 workspaceName: "repo",
                 harness: "OpenCode",
                 sessionCount: 2,
@@ -658,6 +785,54 @@ function richResponses() {
         },
       },
     },
+    generateLearningQuiz: {
+      ok: true,
+      json: {
+        output: {
+          usedLlm: false,
+          questions: [
+            {
+              question: "Which file stores project conventions?",
+              choices: ["AGENTS.md", "README.bin", "cache.db", "lock.json"],
+              correctIndex: 0,
+              explanation: "AGENTS.md is read by OpenCode.",
+              difficulty: "easy",
+              topic: "context",
+            },
+          ],
+        },
+      },
+    },
+    getSdlcToolAnalysis: {
+      ok: true,
+      json: {
+        output: {
+          mcpServers: [
+            { id: "github", label: "GitHub", category: "Source Control", toolCalls: 7, isSdlcRelevant: true },
+            { id: "playwright", label: "Playwright", category: "Testing", toolCalls: 3, isSdlcRelevant: true },
+          ],
+        },
+      },
+    },
+    getSdlcRepoScan: {
+      ok: true,
+      json: {
+        output: {
+          repos: [
+            {
+              workspaceId: "ws-1",
+              workspaceName: "repo",
+              rootPath: "/tmp/repo",
+              isGitRepo: true,
+              branch: "main",
+              hasAgentsMd: true,
+              hasPackageJson: true,
+              languages: ["TypeScript", "Rust"],
+            },
+          ],
+        },
+      },
+    },
     generateLearningResources: {
       ok: true,
       json: {
@@ -704,6 +879,21 @@ function richResponses() {
           },
           antiPatterns: { patterns: [] },
           workTypes: { feature: 5, "code review": 2, test: 3, docs: 1, refactor: 2 },
+          mcpServers: [
+            { id: "github", label: "GitHub", category: "Source Control", toolCalls: 7, isSdlcRelevant: true },
+          ],
+          repos: [
+            {
+              workspaceId: "ws-1",
+              workspaceName: "repo",
+              rootPath: "/tmp/repo",
+              isGitRepo: true,
+              branch: "main",
+              hasAgentsMd: true,
+              hasPackageJson: true,
+              languages: ["TypeScript", "Rust"],
+            },
+          ],
         },
       },
     },
@@ -794,6 +984,20 @@ function findAll(node, predicate, out = []) {
 
 function findButton(tree, text) {
   return findNode(tree, (node) => node.type === "button" && node.args?.[0]?.text === text);
+}
+
+function findByKey(tree, key) {
+  return findNode(tree, (node) => node.args?.[0]?.key === key);
+}
+
+function chartsOf(tree) {
+  return findAll(tree, (node) => node.type === "chart").map((node) => node.args?.[0]);
+}
+
+function changeTab(panel, view, key, value) {
+  const tabs = findNode(panel.render(view, {}), (node) => node.type === "tabs" && node.args?.[0]?.key === key);
+  expect(tabs, `tabs ${key}`).not.toBeNull();
+  tabs.args[0].onChange({ value });
 }
 
 function json(tree) {
@@ -1047,7 +1251,11 @@ describe("GUI populated pages", () => {
     h.editors[0].SetText("yolo");
     tree = panel.render(view, {});
     expect(json(tree)).toContain("YOLO Mode");
-    expect(json(tree)).not.toContain("Lazy Prompting");
+    const filteredRulesTable = findNode(
+      tree,
+      (node) => node.type === "table" && node.args?.[0]?.rows?.some((r) => r.id === "yolo-mode"),
+    );
+    expect(filteredRulesTable.args[0].rows.map((r) => r.id)).toEqual(["yolo-mode"]);
     h.editors[0].SetText("");
 
     // Generate from description uses the third editor (ruleNl) and fills the source editor (second).
@@ -1225,5 +1433,276 @@ describe("GUI populated pages", () => {
     expect(json(tree)).toContain("Agentic Engineering Stats");
     expect(json(tree)).toContain("Copy summary");
     expect(json(tree)).toContain("Download PNG card");
+  });
+});
+
+describe("GUI mock-data end-to-end", () => {
+  function richHarness() {
+    const responses = richResponses();
+    responses.getCapabilities = { ok: true, json: { output: { host: "desktop", llm: true } } };
+    return makeHarness({ responses });
+  }
+
+  it("renders every populated graph and tab with values matching the mock payload", async () => {
+    const h = richHarness();
+    const panel = h.registrations.panels[0];
+    panel.render(view, {});
+    await drain(h);
+    let tree = panel.render(view, {});
+
+    // Dashboard: 4 practice cards, daily bar chart, workflow suggestion and work-life summary.
+    for (const group of ["prompt-quality", "session-hygiene", "code-review", "tool-mastery"]) {
+      expect(findByKey(tree, `score-${group}`)).not.toBeNull();
+    }
+    let charts = chartsOf(tree);
+    expect(charts).toHaveLength(1);
+    expect(charts[0].labels).toEqual(["2026-12-17", "2026-12-18"]);
+    expect(charts[0].series[0].values).toEqual([3, 4]);
+    expect(json(tree)).toContain("Score 80 · longest streak 3d");
+    expect(json(tree)).toContain("run tests for changed files");
+
+    // Timeline: sessions/families/days/weeks tables from mock data.
+    findButton(tree, "Timeline").args[0].onPress();
+    await drain(h);
+    tree = panel.render(view, {});
+    expect(json(tree)).toContain("Session one");
+    expect(json(tree)).toContain("Child session");
+    expect(json(tree)).toContain("2026-12-17");
+    expect(json(tree)).toContain("2026-W51");
+
+    // Coding Moments: image preview node + stories/moments/quality flags.
+    findButton(tree, "Coding Moments").args[0].onPress();
+    await drain(h);
+    tree = panel.render(view, {});
+    expect(findNode(tree, (node) => node.type === "image")).not.toBeNull();
+    expect(json(tree)).toContain("Look at this screenshot");
+    expect(json(tree)).toContain("Image without context");
+    expect(json(tree)).toContain("src/a.ts");
+
+    // Output: Code Output chart values.
+    findButton(tree, "Output").args[0].onPress();
+    await drain(h);
+    tree = panel.render(view, {});
+    charts = chartsOf(tree);
+    expect(charts).toHaveLength(1);
+    expect(charts[0].series.map((s) => [s.name, s.values])).toEqual([
+      ["AI LoC", [50, 70]],
+      ["Removed", [5, 5]],
+      ["User LoC", [0, 0]],
+    ]);
+
+    // Token Usage: scaled M-token chart, model and top-request tables.
+    changeTab(panel, view, "output-tabs", "tokens");
+    tree = panel.render(view, {});
+    charts = chartsOf(tree);
+    expect(charts).toHaveLength(1);
+    expect(charts[0].series[0].name).toBe("Tokens (M)");
+    expect(charts[0].series[0].values).toEqual([1, 2]);
+    expect(json(tree)).toContain("Daily Token Usage (M tokens)");
+    expect(json(tree)).toContain("deepseek");
+    expect(json(tree)).toContain("fix the tests");
+
+    // Burndown: scaled B-token chart and budget/projection cards.
+    changeTab(panel, view, "output-tabs", "burndown");
+    tree = panel.render(view, {});
+    charts = chartsOf(tree);
+    expect(charts).toHaveLength(1);
+    expect(charts[0].series.map((s) => [s.name, s.values])).toEqual([
+      ["Cumulative (B)", [0, 0.2, 0.45]],
+      ["Projected (B)", [0, 0.3, 0.69]],
+      ["Budget (B)", [1, 1, 1]],
+    ]);
+    expect(json(tree)).toContain("Monthly Token Burndown (B tokens)");
+    expect(json(tree)).toContain("Healthy usage.");
+
+    // Patterns: heatmap cell plus both hourly charts (weekday/weekend values survive).
+    findButton(tree, "Patterns").args[0].onPress();
+    await drain(h);
+    tree = panel.render(view, {});
+    expect(findByKey(tree, "cell-1-10")).not.toBeNull();
+    expect(json(findByKey(tree, "cell-1-10"))).toContain("4");
+    charts = chartsOf(tree);
+    expect(charts).toHaveLength(2);
+    expect(charts[0].series[0].values[3]).toBe(4);
+    expect(charts[1].series.map((s) => [s.name, s.values[3]])).toEqual([
+      ["Weekday", 3],
+      ["Weekend", 1],
+    ]);
+    expect(charts[1].series[0].values[4]).toBe(1);
+
+    // Curiosity tables and balance summary.
+    findButton(tree, "Curiosity").args[0].onPress();
+    await drain(h);
+    tree = panel.render(view, {});
+    expect(json(tree)).toContain("Investigation Sources");
+    expect(json(tree)).toContain("Repository exploration");
+    expect(json(tree)).toContain("TypeScript");
+    expect(json(tree)).toContain("fix tests");
+    expect(json(tree)).toContain("More evidence needed");
+
+    // Anti-patterns: 4 group cards, failed-rule warning and expandable finding.
+    findButton(tree, "Anti-Patterns").args[0].onPress();
+    await drain(h);
+    tree = panel.render(view, {});
+    for (const group of ["prompt-quality", "session-hygiene", "code-review", "tool-mastery"]) {
+      expect(findByKey(tree, `ap-score-${group}`)).not.toBeNull();
+    }
+    expect(json(tree)).toContain("Broken Rule");
+    expect(json(tree)).toContain("Lazy Prompting");
+
+    // Data Explorer: select field and verify histogram graph values.
+    findButton(tree, "Data Explorer").args[0].onPress();
+    await drain(h);
+    tree = panel.render(view, {});
+    const fieldTable = findNode(
+      tree,
+      (node) => node.type === "table" && node.args?.[0]?.rows?.some((r) => r.id === "messageLength-0"),
+    );
+    expect(fieldTable).not.toBeNull();
+    fieldTable.args[0].onRowPress({ row: fieldTable.args[0].rows[0], index: 0 });
+    await drain(h);
+    tree = panel.render(view, {});
+    charts = chartsOf(tree);
+    expect(charts).toHaveLength(1);
+    expect(charts[0].labels).toEqual(["5-15", "15-100"]);
+    expect(charts[0].series[0].values).toEqual([2, 5]);
+    expect(json(tree)).toContain("42.5");
+
+    // Level Up → SDLC work-type chart + MCP/repo tables + insight cards.
+    findButton(tree, "Level Up").args[0].onPress();
+    await drain(h);
+    changeTab(panel, view, "levelup-tabs", "sdlc");
+    tree = panel.render(view, {});
+    charts = chartsOf(tree);
+    expect(charts).toHaveLength(1);
+    expect(charts[0].labels).toEqual(["feature", "test", "code review", "refactor", "docs"]);
+    expect(charts[0].series[0].values).toEqual([5, 3, 2, 2, 1]);
+    expect(json(tree)).toContain("GitHub");
+    expect(json(tree)).toContain("Playwright");
+    expect(json(tree)).toContain("TypeScript, Rust");
+    expect(json(tree)).toContain("Prompt maturity");
+  });
+
+  it("exercises rule trust/threshold/explain, catalog install, context review/drilldown, and learning/share actions", async () => {
+    const h = richHarness();
+    const panel = h.registrations.panels[0];
+    panel.render(view, {});
+    await drain(h);
+    let tree = panel.render(view, {});
+
+    // Rules: trust approvals/rejections, coverage matrix, threshold update, explain.
+    findButton(tree, "Rules").args[0].onPress();
+    await drain(h);
+    tree = panel.render(view, {});
+    expect(json(tree)).toContain("Local Rules & Trust");
+    expect(json(tree)).toContain("45 rule(s)");
+    expect(json(tree)).toContain("Rule Coverage Heatmap");
+    findByKey(tree, "rule-approve-0").args[0].onPress();
+    await drain(h);
+    expect(h.rpcLog.find((call) => call.method === "approveRuleFile")?.input).toEqual({
+      filePath: "/tmp/home/.ai-engineer-coach/rules/local-rule.md",
+    });
+    tree = panel.render(view, {});
+    findByKey(tree, "rule-reject-1").args[0].onPress();
+    await drain(h);
+    expect(h.rpcLog.find((call) => call.method === "rejectRuleFile")?.input).toEqual({
+      filePath: "/tmp/repo/.ai-engineer-coach/rules/project-rule.md",
+    });
+    tree = panel.render(view, {});
+    const rulesTable = findNode(
+      tree,
+      (node) => node.type === "table" && node.args?.[0]?.rows?.some((r) => r.id === "lazy-prompting"),
+    );
+    rulesTable.args[0].onRowPress({ row: rulesTable.args[0].rows.find((r) => r.id === "lazy-prompting"), index: 0 });
+    await drain(h);
+    tree = panel.render(view, {});
+    expect(findByKey(tree, "threshold-minChars")).not.toBeNull();
+    findByKey(tree, "threshold-minChars").args[0].onChange({ numberValue: 45 });
+    await drain(h);
+    expect(h.rpcLog.find((call) => call.method === "updateRuleThreshold")?.input).toEqual({
+      ruleId: "lazy-prompting",
+      key: "minChars",
+      value: 45,
+    });
+    tree = panel.render(view, {});
+    expect(json(tree)).toContain("Threshold minChars updated.");
+    findByKey(tree, "rule-explain-button").args[0].onPress();
+    await drain(h);
+    expect(h.rpcLog.find((call) => call.method === "explainRule")?.input).toMatchObject({
+      ruleId: "lazy-prompting",
+    });
+    tree = panel.render(view, {});
+    expect(json(tree)).toContain("Short prompts reduce task context.");
+
+    // Skill Finder: discover catalog matches and install the first item.
+    findButton(tree, "Skill Finder").args[0].onPress();
+    await drain(h);
+    tree = panel.render(view, {});
+    findByKey(tree, "skills-discover-button").args[0].onPress();
+    await drain(h);
+    tree = panel.render(view, {});
+    expect(json(tree)).toContain("Context7");
+    findByKey(tree, "catalog-install-0").args[0].onPress();
+    await drain(h);
+    expect(h.rpcLog.find((call) => call.method === "installCatalogItem")?.input).toMatchObject({
+      path: "instructions/context7.instructions.md",
+      kind: "instruction",
+      title: "Context7",
+    });
+    tree = panel.render(view, {});
+    expect(json(tree)).toContain("Installed to /tmp/home/.config/opencode/instructions/context7.md");
+
+    // Context Health: instruction review result and working session drilldown RPC.
+    findButton(tree, "Context Health").args[0].onPress();
+    await drain(h);
+    tree = panel.render(view, {});
+    findByKey(tree, "context-review-button").args[0].onPress();
+    await drain(h);
+    tree = panel.render(view, {});
+    expect(json(tree)).toContain("AI Context Review");
+    expect(json(tree)).toContain("Clear instructions with room for examples.");
+    expect(json(tree)).toContain("Clear purpose");
+    changeTab(panel, view, "context-tabs", "management");
+    tree = panel.render(view, {});
+    const workspaceTable = findNode(
+      tree,
+      (node) => node.type === "table" && node.args?.[0]?.rows?.some((r) => r.workspaceId === "ws-1"),
+    );
+    workspaceTable.args[0].onRowPress({ row: workspaceTable.args[0].rows[0], index: 0 });
+    await drain(h);
+    expect(h.rpcLog.find((call) => call.method === "getWorkspaceContextSessions")?.input).toMatchObject({
+      workspaceId: "ws-1",
+    });
+    tree = panel.render(view, {});
+    expect(json(tree)).toContain("Session Drilldown · repo");
+    expect(json(tree)).toContain("ses-1");
+    expect(json(tree)).toContain("76/100");
+    expect(json(tree)).toContain("optimal");
+
+    // Level Up: quiz, clickable resources, and PNG share export.
+    findButton(tree, "Level Up").args[0].onPress();
+    await drain(h);
+    tree = panel.render(view, {});
+    findByKey(tree, "levelup-quiz-button").args[0].onPress();
+    await drain(h);
+    tree = panel.render(view, {});
+    expect(findByKey(tree, "quiz-0")).not.toBeNull();
+    expect(json(tree)).toContain("Which file stores project conventions?");
+    findByKey(tree, "levelup-resources-button").args[0].onPress();
+    await drain(h);
+    tree = panel.render(view, {});
+    const resource = findByKey(tree, "resource-0");
+    expect(resource.args[0].role).toBe("link");
+    resource.args[0].onPress();
+    expect(h.openExternal).toHaveBeenCalledWith("https://platform.openai.com/docs/guides/prompt-engineering");
+    changeTab(panel, view, "levelup-tabs", "share");
+    tree = panel.render(view, {});
+    findByKey(tree, "share-copy-button").args[0].onPress();
+    expect(h.copyText).toHaveBeenCalledWith(expect.stringContaining("AI Lines of Code"));
+    findByKey(tree, "share-download-button").args[0].onPress();
+    await drain(h);
+    expect(h.rpcLog.find((call) => call.method === "exportShareCard")).toBeTruthy();
+    tree = panel.render(view, {});
+    expect(json(tree)).toContain("PNG card saved to /tmp/ai-engineer-coach-share-2026-12-20.png");
   });
 });

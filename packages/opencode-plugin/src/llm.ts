@@ -1,4 +1,5 @@
 import { Plugin } from "@opencode/plugin";
+import { redactSecrets } from "./core/redact-secrets";
 
 type CoachPluginContext = Parameters<Parameters<typeof Plugin.define>[0]["setup"]>[0];
 
@@ -68,6 +69,6 @@ export async function generateCoachText(
   if (!generate) throw new Error("LLM generation is unavailable in this OpenCode host");
   const resolved = model ?? modelFromOptions(ctx.options) ?? (await resolveDefaultModel(ctx));
   if (!resolved) throw new Error("No default model is available");
-  const result = await generate({ prompt, model: resolved });
+  const result = await generate({ prompt: redactSecrets(prompt), model: resolved });
   return result.text;
 }

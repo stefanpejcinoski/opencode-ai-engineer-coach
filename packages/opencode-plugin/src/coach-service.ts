@@ -461,6 +461,14 @@ export class CoachService {
     return this.analyzer.getContextManagement(validateDateFilter(filter));
   }
 
+  getWorkspaceContextSessions(input: unknown) {
+    const rec = isRecord(input) ? input : {};
+    const workspaceId = isString(rec.workspaceId) ? rec.workspaceId.trim() : "";
+    if (!workspaceId) throw new Error("Invalid workspaceId: expected a non-empty string");
+    const filter = validateDateFilter(isRecord(rec.filter) ? rec.filter : input);
+    return this.analyzer.getWorkspaceContextSessions(workspaceId, filter, "lastActivity");
+  }
+
   getPromptCache(filter?: DateFilter) {
     return this.analyzer.getPromptCache(validateDateFilter(filter));
   }
