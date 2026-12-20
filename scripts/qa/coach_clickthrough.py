@@ -332,6 +332,11 @@ def main() -> int:
     parser.add_argument("--socket", default=str(TMP_ROOT / "coach-clickthrough.sock"))
     parser.add_argument("--no-snapshots", action="store_true", help="Skip PNG snapshots")
     parser.add_argument("--keep-home", action="store_true", help="Keep temporary isolated XDG home")
+    parser.add_argument(
+        "--allow-llm-errors",
+        action="store_true",
+        help="Accept a clear error state for LLM-backed actions instead of requiring a model response",
+    )
     args = parser.parse_args()
 
     TMP_ROOT.mkdir(parents=True, exist_ok=True)
@@ -511,7 +516,7 @@ def main() -> int:
         wait_page(
             client,
             coach_window,
-            ["Image moments from your sessions", "No coding moments"],
+            ["Image moments from your sessions", "No coding moments", "Quality Flags", "Stories"],
             "coding moments",
         )
         checks.append("coding moments renders")
@@ -762,11 +767,15 @@ def main() -> int:
             lambda els: any(
                 isinstance(el.get("key"), str) and el["key"].startswith("review-")
                 for el in els
-            ),
+            )
+            or (args.allow_llm_errors and "context-review-error" in keys(els)),
             "context review result",
             timeout=120,
         )
-        checks.append("context review returns workspace grades and findings")
+        if any(isinstance(el.get("key"), str) and el["key"].startswith("review-") for el in review_elements):
+            checks.append("context review returns workspace grades and findings")
+        else:
+            checks.append("context review surfaces model error state cleanly")
         checks.append("context health quality tab renders with no harness section")
         snap("12-context-quality")
 

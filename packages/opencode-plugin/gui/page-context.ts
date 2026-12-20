@@ -73,7 +73,9 @@ function qualityTab(ctx: PageContext, d: Partial<ContextHealthData>): (UiNode | 
         { size: 11, color: "text-weak", wrap: true },
       ),
     ]),
-    ctx.ui.context.reviewError ? ui.text(ctx.ui.context.reviewError, { size: 12, color: "status-danger", wrap: true }) : null,
+    ctx.ui.context.reviewError
+      ? ui.text(ctx.ui.context.reviewError, { key: "context-review-error", size: 12, color: "status-danger", wrap: true })
+      : null,
     ctx.ui.context.reviews.length > 0
       ? section("AI Context Review", [
           ui.col({ gap: 8 }, ctx.ui.context.reviews.map((review, i) =>

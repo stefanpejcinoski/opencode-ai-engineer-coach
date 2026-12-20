@@ -31,6 +31,7 @@ python3 scripts/qa/coach_clickthrough.py \
   --app /usr/bin/opencode
 # --no-snapshots   skip PNG captures
 # --keep-home      keep the temporary isolated XDG home for debugging
+# --allow-llm-errors  accept a clean error state for LLM-backed actions (seeded/offline runs)
 ```
 
 Artifacts go to `--out` (default `/tmp/opencode/coach-qa`):
