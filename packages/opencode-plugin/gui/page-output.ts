@@ -7,23 +7,11 @@ import type {
   TokenUsageData,
 } from "./data-types";
 import { asFiniteNumber, formatDate, formatNum, pctText, sum, truncate } from "./format";
+import { chartScale, scaleChartValue } from "./native-visuals";
 import { asData } from "./page-utils";
 import { dataTable, emptyState, notice, pageHeader, section, statCard } from "./components";
 
 const OUTPUT_TABS: OutputTab[] = ["code", "tokens", "burndown"];
-
-/** ui.chart has no axis formatter, so scale token series and name the unit in the title/legend. */
-function chartScale(values: number[]): { divisor: number; suffix: string } {
-  const max = Math.max(0, ...values.map((value) => Math.abs(asFiniteNumber(value))));
-  if (max >= 1_000_000_000) return { divisor: 1_000_000_000, suffix: "B" };
-  if (max >= 1_000_000) return { divisor: 1_000_000, suffix: "M" };
-  if (max >= 1_000) return { divisor: 1_000, suffix: "K" };
-  return { divisor: 1, suffix: "" };
-}
-
-function scaleChartValue(value: number, divisor: number): number {
-  return Math.round((asFiniteNumber(value) / divisor) * 100) / 100;
-}
 
 function seriesRows(
   labels: string[] | undefined,
