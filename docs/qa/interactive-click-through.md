@@ -76,7 +76,8 @@ inspection of the shell, but not for plugin data pages.
 
 - Plugin titlebar entry and detached dashboard window opening from the titlebar
 - Dashboard real-data load and clickable workflow suggestion → Skill Finder catalog matches,
-  Timeline, Coding Moments, Output, Patterns, Curiosity, Anti-Patterns
+  Timeline, Coding Moments, Output (Code Output, Token Usage with totals/chart/models/top
+  requests, and Burndown with chart/budget input/projection), Patterns, Curiosity, Anti-Patterns
 - Rules list, rule detail view, live Test Rule (example: `Flagged 5 / 74 · 7%`)
 - Rule Explain result, threshold sliders, Local Rules & Trust panel, Rule Coverage Heatmap
 - Rule Playground field reference (39 fields, no `harness` field)
@@ -98,7 +99,8 @@ inspection of the shell, but not for plugin data pages.
 - Save Rule (writes to the personal rules directory; intentionally not triggered by the test)
 - Rule Approve/Reject and catalog Install clicks (they write to the local home; covered by unit
   tests with temporary homes instead of the live Desktop run)
-- Threshold slider drag persistence (rendered and unit-tested)
+- Threshold slider drag persistence and saving a token budget (rendered and unit-tested; budget
+  save writes `~/.ai-engineer-coach/settings.json`)
 - Plugin approval/re-approval dialog in **Settings → Extensions → Plugins**
 - Chat surface: `coach` agent, slash commands (`/coach-summary`, `/coach-improve`, `/coach-flow`),
   and the 12 `coach_*` tools in a live session

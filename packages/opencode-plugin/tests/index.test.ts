@@ -57,6 +57,7 @@ describe("server plugin", () => {
         "getWorkspaces",
         "getDashboardData",
         "getOutputData",
+        "setTokenBudget",
         "getPatternsData",
         "getAntiPatterns",
         "getRecommendations",

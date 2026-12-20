@@ -34,6 +34,7 @@ export default plugin.defineWindow((ctx) => {
     playgroundExpr: ctx.CreateEditor(""),
     playgroundNl: ctx.CreateEditor(""),
     explorerSearch: ctx.CreateEditor(""),
+    tokenBudget: ctx.CreateEditor(""),
   };
   for (const editor of Object.values(editors)) {
     editor.Changed.Connect(() => bump());

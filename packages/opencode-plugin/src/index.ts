@@ -57,6 +57,7 @@ export default Plugin.define({
       getDashboardData: async (input: unknown) =>
         service.getDashboardData(validateDateFilter(input)),
       getOutputData: async (input: unknown) => service.getOutputData(validateDateFilter(input)),
+      setTokenBudget: async (input: unknown) => service.setTokenBudget(input),
       getPatternsData: async (input: unknown) =>
         service.getPatternsData(validateDateFilter(input)),
       getAntiPatterns: async (input: unknown) =>

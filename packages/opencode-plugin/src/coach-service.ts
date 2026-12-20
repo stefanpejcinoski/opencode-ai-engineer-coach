@@ -251,6 +251,7 @@ export class CoachService {
   private readonly configuredWorkspaceRoots: string[];
   private readonly downloadDir?: string;
   private readonly trustStore: TrustMemento;
+  private readonly settingsFile: string;
   private analyzer: Analyzer;
   private sessions: Session[] = [];
   private synced = false;
@@ -263,6 +264,7 @@ export class CoachService {
       workspaceRoots?: string[];
       downloadDir?: string;
       trustFile?: string;
+      settingsFile?: string;
     } = {},
   ) {
     ensureBuiltinLayersLoaded();
@@ -270,7 +272,41 @@ export class CoachService {
     this.configuredWorkspaceRoots = options.workspaceRoots ?? [];
     this.downloadDir = options.downloadDir;
     this.trustStore = createFileTrustStore(options.trustFile);
+    const home = process.env.HOME || process.env.USERPROFILE || os.homedir();
+    this.settingsFile = options.settingsFile ?? path.join(home, ".ai-engineer-coach", "settings.json");
     this.analyzer = new Analyzer([]);
+  }
+
+  private readSettings(): Record<string, unknown> {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.settingsFile, "utf-8")) as unknown;
+      return isRecord(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  getTokenBudget(): number {
+    const value = this.readSettings().monthlyTokenBudget;
+    return isNumber(value) && value >= 0 ? value : 0;
+  }
+
+  setTokenBudget(input: unknown): { ok: boolean; budget?: number; error?: string } {
+    const rec = isRecord(input) ? input : {};
+    const raw = rec.budget;
+    const budget = typeof raw === "string" && raw.trim() ? Number(raw.replace(/[,_\s]/g, "")) : raw;
+    if (!isNumber(budget) || budget < 0) {
+      return { ok: false, error: "Invalid token budget: expected a non-negative number" };
+    }
+    try {
+      const settings = this.readSettings();
+      settings.monthlyTokenBudget = budget;
+      fs.mkdirSync(path.dirname(this.settingsFile), { recursive: true });
+      fs.writeFileSync(this.settingsFile, `${JSON.stringify(settings, null, 2)}\n`, "utf-8");
+      return { ok: true, budget };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
   }
 
   private workspaceRoots(): string[] {
@@ -461,9 +497,15 @@ export class CoachService {
 
   getOutputData(filter?: DateFilter) {
     const f = validateDateFilter(filter);
+    const burndownFilter = f ? { ...f, workspaceId: undefined } : undefined;
     return {
       codeProduction: withoutProductionHarness(this.analyzer.getCodeProduction(f)),
       consumption: this.analyzer.getConsumption(f),
+      tokenUsage: this.analyzer.getAiCredits(f),
+      burndown: this.analyzer.getAiCreditBurndown(
+        { sku: "pro", customBudget: this.getTokenBudget() },
+        burndownFilter,
+      ),
     };
   }
 

@@ -30,7 +30,7 @@ and renders the reports in OpenCode's native plugin UI. Read-only, zero telemetr
 | Area | Pages |
 |---|---|
 | **Observe** | Dashboard (practice scores, trends, activity, breakdowns, suggestions), Timeline (autonomy, waits, session families), Coding Moments |
-| **Measure** | Output (AI vs user code volume by language/workspace/model), Patterns (work-hours heatmap, calendar, project overview), Curiosity (inquiry balance, investigation sources, languages, sequences) |
+| **Measure** | Output (AI vs user code volume by language/workspace/model + Token Usage with coverage/models/top requests + monthly Token Burndown with local budget), Patterns (work-hours heatmap, calendar, project overview), Curiosity (inquiry balance, investigation sources, languages, sequences) |
 | **Improve** | Anti-Patterns (practice scores, findings, suggestions, examples), Rules (browse, view/edit source, live test, save, NL draft, explain, threshold sliders, local rule trust approvals, coverage heatmap), Rule Playground, Data Explorer, Skill Finder (workflow clusters + on-demand community catalog discover/install), Context Health (Context Quality + AI instruction review, Context Management + workspace session drilldowns, Prompt Cache, Token Types) |
 | **Level Up** | Learning (local focus tips + on-demand quiz/resources), Achievements, Agentic SDLC (MCP server usage + repository scan), Share (summary copy + PNG card download) |
 
@@ -53,7 +53,7 @@ It also adds a `coach` agent and slash commands:
 - `/coach-flow` — flow and focus analysis
 
 Tools read the loaded dashboard data (open Coach once or run Sync first). Tool output is redacted
-before leaving the local process; `credits` returns a fixed notice while token reporting is disabled.
+before leaving the local process; `credits` returns local token/credit estimates with coverage data.
 
 ## Installation
 
@@ -102,7 +102,7 @@ side panel; without one it opens the detached dashboard window.
 ```bash
 cd packages/opencode-plugin
 npm install
-npm test        # 12 test files, 83 tests
+npm test        # 12 test files, 85 tests
 npm run typecheck  # Node server + native GUI projects
 ```
 
@@ -167,6 +167,8 @@ explicit user actions:
 - Share PNG export writes `ai-engineer-coach-share-YYYY-MM-DD.png` to `~/Downloads` (or the
   configured download directory).
 - SDLC repository scan is read-only (git metadata + project markers in workspace roots).
+- The monthly token budget is stored locally in `~/.ai-engineer-coach/settings.json`. Token usage and
+  burndown figures are local estimates, not billing-grade statements.
 
 ## Known limitations
 

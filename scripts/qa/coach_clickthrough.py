@@ -524,6 +524,37 @@ def main() -> int:
         wait_page(client, coach_window, ["AI-Generated LoC"], "output")
         checks.append("output renders without harness breakdown")
         snap("04-output")
+        click_key(client, coach_window, "tab-tokens")
+        wait_page(
+            client,
+            coach_window,
+            ["Approximation only", "Total Tokens", "By Model"],
+            "output token usage",
+        )
+        token_elements = get_tree(client, coach_window)[1]
+        if not contains_any(texts(token_elements), ["Top Requests by Token Usage"]):
+            raise QaError("Token Usage top requests table is missing")
+        if not any(
+            isinstance(el.get("key"), str) and el["key"] == "chart"
+            for el in token_elements
+        ):
+            raise QaError("Token Usage chart is missing")
+        checks.append("output Token Usage tab renders totals, chart, models, and top requests")
+        snap("04b-output-tokens")
+        click_key(client, coach_window, "tab-burndown")
+        wait_page(
+            client,
+            coach_window,
+            ["Monthly Budget", "Monthly Token Burndown", "Safe Daily"],
+            "output burndown",
+        )
+        burndown_elements = get_tree(client, coach_window)[1]
+        if "burndown-budget-field" not in keys(burndown_elements):
+            raise QaError("Burndown budget field is missing")
+        checks.append("output Burndown tab renders chart, budget input, and projection")
+        snap("04c-output-burndown")
+        click_key(client, coach_window, "tab-code")
+        wait_page(client, coach_window, ["AI-Generated LoC"], "output code tab return")
 
         nav("patterns")
         wait_page(

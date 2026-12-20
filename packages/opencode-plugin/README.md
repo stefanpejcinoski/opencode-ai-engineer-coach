@@ -13,13 +13,14 @@ renders the reports with OpenCode's native plugin UI. Nothing leaves your machin
 - **Native GUI** (`gui/plugin.toml`, contract `1.22`): a session side-panel tab and a detached
   dashboard window, opened from the `Coach` titlebar item, the command palette
   (**AI Engineer Coach: Open dashboard** / **Open dashboard window**), or `/coach`.
-- **Pages**: Dashboard, Timeline, Coding Moments, Output, Patterns, Curiosity, Anti-Patterns,
-  Rules (list, source editor, live test, save, NL draft, explain, threshold sliders, local rule
-  trust approvals, coverage heatmap), Rule Playground, Data Explorer, Skill Finder (workflow
-  clusters + on-demand community catalog discover/install), Context Health (Context Quality + AI
-  instruction review, Context Management + workspace session drilldowns, Prompt Cache, Token
-  Types), and Level Up (Learning + on-demand quiz/resources, Achievements, Agentic SDLC MCP/repo
-  scans, Share summary copy + PNG card download).
+- **Pages**: Dashboard, Timeline, Coding Moments, Output (Code Output + Token Usage + monthly
+  Token Burndown with local budget), Patterns, Curiosity, Anti-Patterns, Rules (list, source
+  editor, live test, save, NL draft, explain, threshold sliders, local rule trust approvals,
+  coverage heatmap), Rule Playground, Data Explorer, Skill Finder (workflow clusters + on-demand
+  community catalog discover/install), Context Health (Context Quality + AI instruction review,
+  Context Management + workspace session drilldowns, Prompt Cache, Token Types), and Level Up
+  (Learning + on-demand quiz/resources, Achievements, Agentic SDLC MCP/repo scans, Share summary
+  copy + PNG card download).
 - **Coaching agent surface**: 12 `coach_*` tools (summary, activity, credits, codeProduction, flow,
   patterns, insights, wellbeing, workflows, sessions, contextHealth, timeline), a `coach` agent, and
   `/coach-summary`, `/coach-improve`, `/coach-flow` commands.
@@ -73,9 +74,9 @@ re-read OpenCode logs after new sessions.
 
 ### Verification notes
 
-- `npm test`: 12 test files, 83 tests (server RPC/core, tools/LLM capability detection, GUI
+- `npm test`: 12 test files, 85 tests (server RPC/core, tools/LLM capability detection, GUI
   controllers/pages with mocked host, LLM flows, catalog install, rule trust, thresholds, coverage,
-  SDLC scans, PNG export).
+  SDLC scans, PNG export, token usage/burndown + budget persistence).
 - `npm run typecheck`: both the Node server project and the GUI project (shipped
   `@opencode/plugin/gui-experimental/tsconfig.json`) pass.
 - Live OpenCode server RPC verified against the local OpenCode V2 database (session/request counts,
@@ -102,6 +103,8 @@ re-read OpenCode logs after new sessions.
   stored in `~/.ai-engineer-coach/rule-trust.json`. Threshold edits persist via the same personal
   override flow after explicit user action.
 - Share PNG export writes a real PNG card to `~/Downloads` (never leaves the machine).
+- Token Usage and Burndown are local estimates computed from session token records (not billing-
+  grade). The monthly token budget is stored locally at `~/.ai-engineer-coach/settings.json`.
 
 ## Attribution
 

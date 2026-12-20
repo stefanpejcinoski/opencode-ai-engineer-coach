@@ -81,6 +81,7 @@ export const CoachRpc = Rpc.define({
     },
     getDashboardData: filterMethod,
     getOutputData: filterMethod,
+    setTokenBudget: { input: anyInput, output: anyObject },
     getPatternsData: filterMethod,
     getAntiPatterns: filterMethod,
     getRecommendations: { input: anyInput, output: anyArray },

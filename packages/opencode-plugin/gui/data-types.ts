@@ -154,9 +154,92 @@ export interface CodeProductionData {
   dailyRemovedByModel?: Record<string, number[]>;
 }
 
+export interface TokenModelBreakdown {
+  requests?: number;
+  countedRequests?: number;
+  partialRequests?: number;
+  pendingRequests?: number;
+  noDataRequests?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  credits?: number;
+  missingPct?: number;
+  finalizableRequests?: number;
+}
+
+export interface TokenTopRequest {
+  timestamp?: number;
+  model?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  credits?: number;
+  status?: string;
+  aggregationKind?: string;
+  preview?: string;
+  workspace?: string;
+}
+
+export interface TokenUsageData {
+  totalCredits?: number;
+  totalInputTokens?: number;
+  totalOutputTokens?: number;
+  totalCacheReadTokens?: number;
+  totalCacheWriteTokens?: number;
+  totalRequests?: number;
+  countedRequests?: number;
+  partialRequests?: number;
+  pendingRequests?: number;
+  noDataRequests?: number;
+  finalizableRequests?: number;
+  missingPct?: number;
+  avgCreditsPerRequest?: number;
+  avgCreditsPerDay?: number;
+  costByModel?: Record<string, TokenModelBreakdown>;
+  daily?: { labels?: string[]; credits?: number[]; cumulative?: number[]; byModel?: Record<string, number[]> };
+  dailyTokensByWorkspace?: { labels?: string[]; byWorkspace?: Record<string, number[]> };
+  dailyTokensByHarness?: { labels?: string[]; byHarness?: Record<string, number[]> };
+  topRequests?: TokenTopRequest[];
+}
+
+export interface TokenBurndownData {
+  currentMonth?: string;
+  daysInMonth?: number;
+  dayOfMonth?: number;
+  budget?: number;
+  consumed?: number;
+  projected?: number;
+  dailyConsumption?: { labels?: string[]; values?: number[]; cumulative?: number[] };
+  projectedLine?: number[];
+  budgetLine?: number[];
+  status?: string;
+  recommendation?: string;
+  daysUntilExhaustion?: number | null;
+  safeDailyBudget?: number;
+  projectedOverage?: number;
+  missingPct?: number;
+  totalRequests?: number;
+  countedRequests?: number;
+  partialRequests?: number;
+  pendingRequests?: number;
+  noDataRequests?: number;
+  finalizableRequests?: number;
+  coverageByDay?: {
+    complete?: number[];
+    partial?: number[];
+    pending?: number[];
+    noData?: number[];
+    missing?: number[];
+  };
+  byModel?: Record<string, { cumulative?: number[]; budget?: number }>;
+}
+
 export interface OutputData {
   codeProduction?: CodeProductionData;
   consumption?: unknown;
+  tokenUsage?: TokenUsageData;
+  burndown?: TokenBurndownData;
 }
 
 export interface HourlyDistribution {

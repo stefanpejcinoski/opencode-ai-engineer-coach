@@ -90,6 +90,10 @@ function richResponses() {
       },
     },
     saveRule: { ok: true, json: { output: { ok: true, filePath: "/tmp/rule.md" } } },
+    setTokenBudget: {
+      ok: true,
+      json: { output: { ok: true, budget: 500000000 } },
+    },
     testRule: {
       ok: true,
       json: {
@@ -228,6 +232,76 @@ function richResponses() {
             dailyRemovedByModel: { "gpt-5": [5, 5] },
           },
           consumption: {},
+          tokenUsage: {
+            totalInputTokens: 445646303,
+            totalOutputTokens: 1302873,
+            totalCacheReadTokens: 425260424,
+            totalRequests: 7,
+            countedRequests: 7,
+            partialRequests: 0,
+            pendingRequests: 0,
+            noDataRequests: 0,
+            finalizableRequests: 7,
+            missingPct: 0,
+            costByModel: {
+              "gpt-5": {
+                requests: 2,
+                countedRequests: 2,
+                inputTokens: 1000000,
+                outputTokens: 200000,
+                cacheReadTokens: 900000,
+                finalizableRequests: 2,
+                missingPct: 0,
+              },
+              deepseek: {
+                requests: 5,
+                countedRequests: 5,
+                inputTokens: 400000000,
+                outputTokens: 1000000,
+                cacheReadTokens: 380000000,
+                finalizableRequests: 5,
+                missingPct: 0,
+              },
+            },
+            dailyTokensByWorkspace: {
+              labels: ["2026-12-17", "2026-12-18"],
+              byWorkspace: { repo: [1000000, 2000000] },
+            },
+            topRequests: [
+              {
+                timestamp: 1766000000000,
+                model: "gpt-5",
+                inputTokens: 1000,
+                outputTokens: 200,
+                credits: 1,
+                status: "complete",
+                preview: "fix the tests",
+                workspace: "repo",
+              },
+            ],
+          },
+          burndown: {
+            currentMonth: "2026-12",
+            daysInMonth: 31,
+            dayOfMonth: 18,
+            budget: 1000000000,
+            consumed: 446949176,
+            projected: 692771223,
+            dailyConsumption: {
+              labels: ["1", "2", "3"],
+              values: [0, 100, 200],
+              cumulative: [0, 100, 300],
+            },
+            projectedLine: [0, 100, 200],
+            budgetLine: [1000, 1000, 1000],
+            status: "on-track",
+            recommendation: "Healthy usage.",
+            safeDailyBudget: 40000000,
+            missingPct: 0,
+            totalRequests: 7,
+            countedRequests: 7,
+            finalizableRequests: 7,
+          },
         },
       },
     },
@@ -748,7 +822,7 @@ describe("GUI pages with sparse payloads", () => {
       ["Dashboard", "Practice Scores"],
       ["Timeline", "No timeline sessions in this range"],
       ["Coding Moments", "No coding moments with images in this range"],
-      ["Output", "Token Usage & Burndown are hidden"],
+      ["Output", "Code Output"],
       ["Patterns", "Projects"],
       ["Curiosity", "No curiosity data available"],
       ["Anti-Patterns", "No anti-pattern findings"],
@@ -825,11 +899,35 @@ describe("GUI populated pages", () => {
     findButton(tree, "Output").args[0].onPress();
     await drain(h);
     tree = panel.render(view, {});
-    expect(json(tree)).toContain("Token Usage & Burndown are hidden");
+    expect(json(tree)).toContain("Code Output");
     expect(json(tree)).toContain("AI-Generated LoC");
     expect(json(tree)).toContain("TypeScript");
     expect(json(tree)).toContain("By Model");
     expect(json(tree)).toContain("gpt-5");
+
+    const outputTabs = () =>
+      findNode(panel.render(view, {}), (node) => node.type === "tabs" && node.args?.[0]?.key === "output-tabs");
+    outputTabs().args[0].onChange({ value: "tokens" });
+    tree = panel.render(view, {});
+    expect(json(tree)).toContain("Approximation only");
+    expect(json(tree)).toContain("Total Tokens");
+    expect(json(tree)).toContain("Requests Counted");
+    expect(json(tree)).toContain("Daily Token Usage");
+    expect(json(tree)).toContain("deepseek");
+    expect(json(tree)).toContain("Top Requests by Token Usage");
+
+    outputTabs().args[0].onChange({ value: "burndown" });
+    tree = panel.render(view, {});
+    expect(json(tree)).toContain("Monthly Budget");
+    expect(json(tree)).toContain("Monthly Token Burndown");
+    expect(json(tree)).toContain("Healthy usage.");
+    expect(json(tree)).toContain("Safe Daily");
+    h.editors[6].SetText("500000000");
+    findButton(panel.render(view, {}), "Save budget").args[0].onPress();
+    await drain(h);
+    const budgetCall = h.rpcLog.find((call) => call.method === "setTokenBudget");
+    expect(budgetCall.input).toEqual({ budget: 500000000 });
+    expect(json(panel.render(view, {}))).toContain("Monthly token budget set to");
 
     findButton(tree, "Patterns").args[0].onPress();
     await drain(h);

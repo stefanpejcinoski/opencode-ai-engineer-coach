@@ -7,7 +7,6 @@ import {
   COACH_AGENT_DESCRIPTION,
   COACH_COMMANDS,
   COACH_TOOL_DEFS,
-  CREDITS_DISABLED_MESSAGE,
   NO_DATA_MESSAGE,
   buildCoachSystemPrompt,
   registerCoachAgent,
@@ -88,19 +87,22 @@ describe("Coach OpenCode tooling", () => {
     );
   });
 
-  it("executes all tools against fixtures: JSON egress, credits notice, sessions, timeline", async () => {
+  it("executes all tools against fixtures: JSON egress, credits, sessions, timeline", async () => {
     const { ctx, tools } = toolContext();
     await registerCoachTools(ctx, fixtureService());
 
     for (const tool of tools) {
       const result = await tool.execute({}, {});
       expect(typeof result.content).toBe("string");
-      if (tool.name === "credits") {
-        expect(result.content).toBe(CREDITS_DISABLED_MESSAGE);
-      } else {
-        expect(() => JSON.parse(result.content ?? "")).not.toThrow();
-      }
+      expect(() => JSON.parse(result.content ?? "")).not.toThrow();
     }
+
+    const credits = tools.find((t) => t.name === "credits")!;
+    const creditResult = await credits.execute({}, {});
+    expect(JSON.parse(creditResult.content ?? "")).toMatchObject({
+      summary: { totalRequests: expect.any(Number) },
+      tokenCoverage: { totalRequests: expect.any(Number) },
+    });
 
     const sessions = tools.find((t) => t.name === "sessions")!;
     const detail = await sessions.execute({ sessionId: "ses-a" }, {});

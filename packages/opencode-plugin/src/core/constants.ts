@@ -144,4 +144,4 @@ export const TOKEN_DATA_AVAILABLE_FROM = '2026-04-01';
 // are skipped while it is off and contain stale assertions + an incomplete mock:
 // tests/e2e/burndown.spec.ts and the getAiCreditBurndown mock in
 // tests/e2e/harness.html (see the TODO(FF_TOKEN_REPORTING_ENABLED) notes there).
-export const FF_TOKEN_REPORTING_ENABLED = false;
+export const FF_TOKEN_REPORTING_ENABLED = true;

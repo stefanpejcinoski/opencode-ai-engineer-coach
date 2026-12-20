@@ -125,8 +125,10 @@ describe("CoachService", () => {
     expect(dashboard.recommendations.length).toBeGreaterThan(0);
 
     const output = service.getOutputData();
-    expect(Object.keys(output).sort()).toEqual(["codeProduction", "consumption"]);
+    expect(Object.keys(output).sort()).toEqual(["burndown", "codeProduction", "consumption", "tokenUsage"]);
     expect(output.consumption.totalRequests).toBe(2);
+    expect(output.tokenUsage.totalRequests).toBe(2);
+    expect(output.burndown.currentMonth).toMatch(/^\d{4}-\d{2}$/);
 
     const patterns = service.getPatternsData();
     expect(Object.keys(patterns).sort()).toEqual([
@@ -383,6 +385,27 @@ describe("CoachService", () => {
       json: `ai-engineer-coach-summary-${parsed.generatedAt.slice(0, 10)}.json`,
     });
     expect(() => service.getSummaryExport({ fromDate: "2026-02-30" })).toThrow(/fromDate/);
+  });
+
+  it("persists a monthly token budget and applies it to burndown", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "coach-token-budget-"));
+    try {
+      const service = new CoachService({
+        sources: [legacyDb, v2Db],
+        settingsFile: path.join(tmp, "settings.json"),
+      });
+      service.sync();
+      expect(service.getTokenBudget()).toBe(0);
+      expect(service.setTokenBudget({ budget: -1 }).ok).toBe(false);
+      expect(service.setTokenBudget({ budget: "not-a-number" }).ok).toBe(false);
+      expect(service.setTokenBudget({ budget: 500000000 })).toEqual({ ok: true, budget: 500000000 });
+      expect(service.getTokenBudget()).toBe(500000000);
+      const output = service.getOutputData();
+      expect(output.burndown.budget).toBe(500000000);
+      expect(output.tokenUsage.totalRequests).toBe(2);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 
   it("compiles natural-language rules with the heuristic fallback", async () => {

@@ -41,6 +41,7 @@ import { renderLevelUpPage } from "./page-levelup";
 
 export type ContextTab = "quality" | "management" | "cache" | "token-types";
 export type LevelTab = "learning" | "achievements" | "sdlc" | "share";
+export type OutputTab = "code" | "tokens" | "burndown";
 export type PlaygroundScope = "requests" | "sessions";
 
 export interface AppEditors {
@@ -50,6 +51,7 @@ export interface AppEditors {
   playgroundExpr: Editor;
   playgroundNl: Editor;
   explorerSearch: Editor;
+  tokenBudget: Editor;
 }
 
 export interface AppSystem {
@@ -76,6 +78,8 @@ export interface AppActions {
   toggleSkill(id: string, open: boolean): void;
   setContextTab(tab: ContextTab): void;
   setLevelTab(tab: LevelTab): void;
+  setOutputTab(tab: OutputTab): void;
+  saveTokenBudget(raw: string): void;
   selectRule(id: string): void;
   newRule(): void;
   clearRuleSelection(): void;
@@ -180,6 +184,9 @@ export interface CoachUiState {
   openSkills: Record<string, boolean>;
   contextTab: ContextTab;
   levelTab: LevelTab;
+  outputTab: OutputTab;
+  tokenBudgetMessage?: string;
+  tokenBudgetError?: string;
   rules: RulesUiState;
   playground: PlaygroundUiState;
   explorer: ExplorerUiState;
@@ -221,6 +228,7 @@ function initialUiState(): CoachUiState {
     openSkills: {},
     contextTab: "quality",
     levelTab: "learning",
+    outputTab: "code",
     rules: {
       drafting: false,
       sourceStatus: "idle",
@@ -319,6 +327,40 @@ export function createCoachApp(options: AppOptions): CoachApp {
     setLevelTab(tab) {
       uiState.levelTab = tab;
       bump();
+    },
+    setOutputTab(tab) {
+      uiState.outputTab = tab;
+      bump();
+    },
+    saveTokenBudget(raw) {
+      const budget = Number(raw.replace(/[,_\s]/g, ""));
+      if (!Number.isFinite(budget) || budget < 0) {
+        uiState.tokenBudgetMessage = undefined;
+        uiState.tokenBudgetError = "Enter a non-negative monthly token budget.";
+        bump();
+        return;
+      }
+      uiState.tokenBudgetMessage = "Saving token budget…";
+      uiState.tokenBudgetError = undefined;
+      bump();
+      options.spawn(async () => {
+        try {
+          const result = await options.rpc<{ ok?: boolean; budget?: number; error?: string }>("setTokenBudget", { budget });
+          if (result.ok) {
+            uiState.tokenBudgetMessage = `Monthly token budget set to ${(result.budget ?? budget).toLocaleString()}.`;
+            uiState.tokenBudgetError = undefined;
+            options.editors.tokenBudget.SetText("");
+            options.controller.invalidatePage("output");
+          } else {
+            uiState.tokenBudgetMessage = undefined;
+            uiState.tokenBudgetError = result.error ?? "Could not save token budget.";
+          }
+        } catch (error) {
+          uiState.tokenBudgetMessage = undefined;
+          uiState.tokenBudgetError = messageOf(error);
+        }
+        bump();
+      });
     },
     selectRule(id) {
       ruleActionSeq += 1;
