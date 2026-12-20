@@ -339,6 +339,11 @@ export function normalizeContextReviews(parsed: unknown, payloads: ContextReview
 
 /* ---- Community catalog ---- */
 
+export interface CatalogItemFile {
+  path: string;
+  size?: number;
+}
+
 export interface CatalogItem {
   kind: string;
   id: string;
@@ -346,6 +351,7 @@ export interface CatalogItem {
   description: string;
   category: string;
   path: string;
+  files?: CatalogItemFile[];
   relevanceScore: number;
   matchReasons: string[];
 }
@@ -373,6 +379,11 @@ function validCatalogPath(catalogPath: string, slug: string): boolean {
     && catalogPath.split("/").every((segment) => segment && segment !== "." && segment !== ".." && /^[A-Za-z0-9._-]+$/.test(segment));
 }
 
+function validCatalogFilePath(catalogPath: string, slug: string): boolean {
+  return catalogPath.startsWith(`${slug}/`)
+    && catalogPath.split("/").every((segment) => segment && segment !== "." && segment !== ".." && /^[A-Za-z0-9._-]+$/.test(segment));
+}
+
 async function fetchCatalogFeed(feed: (typeof CATALOG_FEEDS)[number]): Promise<CatalogItem[]> {
   const response = await fetch(`${CATALOG_BASE}/data/${feed.slug}.json`, { redirect: "error" });
   if (!response.ok) throw new Error(`Failed to fetch ${feed.slug} catalog: HTTP ${response.status}`);
@@ -387,6 +398,18 @@ async function fetchCatalogFeed(feed: (typeof CATALOG_FEEDS)[number]): Promise<C
     const category = neutralizeProviderText(textOf(item.category).trim());
     const catalogPath = feed.kind === "skill" ? item.skillFile : item.path;
     if (!title || typeof catalogPath !== "string" || !validCatalogPath(catalogPath, feed.slug)) return null;
+    const files =
+      feed.kind === "skill" && Array.isArray(item.files)
+        ? item.files
+            .map((entry): CatalogItemFile | null => {
+              const file = record(entry);
+              const filePath = textOf(file.path);
+              if (!filePath || !validCatalogFilePath(filePath, feed.slug)) return null;
+              const size = typeof file.size === "number" && Number.isFinite(file.size) ? file.size : undefined;
+              return { path: filePath, ...(size !== undefined ? { size } : {}) };
+            })
+            .filter((entry): entry is CatalogItemFile => entry !== null)
+        : undefined;
     return {
       kind: feed.kind,
       id: `${feed.kind}:${catalogPath}`,
@@ -394,6 +417,7 @@ async function fetchCatalogFeed(feed: (typeof CATALOG_FEEDS)[number]): Promise<C
       description,
       category,
       path: catalogPath,
+      ...(files && files.length > 0 ? { files } : {}),
       relevanceScore: 0,
       matchReasons: [],
     };
@@ -458,47 +482,229 @@ export async function discoverCatalog(params: {
   return { items, totalScanned: all.length };
 }
 
+const CATALOG_RAW_BASE = "https://raw.githubusercontent.com/github/awesome-copilot/main/";
+const CATALOG_ITEM_MAX_BYTES = 5 * 1024 * 1024;
+const CATALOG_SKILL_MAX_BYTES = 12 * 1024 * 1024;
+const CATALOG_SKILL_MAX_FILES = 200;
+
+function catalogRawUrl(catalogPath: string): URL {
+  if (!catalogPath || catalogPath.includes("..") || catalogPath.startsWith("/") || catalogPath.startsWith("\\")) {
+    throw new Error("Invalid catalog path");
+  }
+  if (!catalogPath.split("/").every((segment) => /^[A-Za-z0-9._-]+$/.test(segment))) {
+    throw new Error("Invalid catalog path");
+  }
+  const url = new URL(`${CATALOG_RAW_BASE}${catalogPath}`);
+  if (url.hostname !== "raw.githubusercontent.com" || !url.pathname.startsWith("/github/awesome-copilot/")) {
+    throw new Error("Invalid catalog URL");
+  }
+  return url;
+}
+
+async function fetchCatalogFile(catalogPath: string): Promise<string> {
+  const response = await fetch(catalogRawUrl(catalogPath).toString(), { redirect: "error" });
+  if (!response.ok) throw new Error(`Failed to fetch ${catalogPath}: ${response.status}`);
+  const content = await response.text();
+  if (Buffer.byteLength(content, "utf-8") > CATALOG_ITEM_MAX_BYTES) {
+    throw new Error(`Catalog file too large: ${catalogPath}`);
+  }
+  return content;
+}
+
+function splitMarkdownFrontmatter(markdown: string): { frontmatter: string; body: string } {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(markdown);
+  if (!match) return { frontmatter: "", body: markdown };
+  return { frontmatter: match[1], body: markdown.slice(match[0].length) };
+}
+
+function frontmatterField(frontmatter: string, key: string): string {
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = new RegExp(`^${escaped}\\s*:\\s*(.*)$`, "m").exec(frontmatter);
+  if (!match) return "";
+  const raw = match[1].trim();
+  if (raw.startsWith('"') || raw.startsWith("'")) {
+    if (raw.startsWith('"')) {
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (typeof parsed === "string") return parsed;
+      } catch {
+        // fall through to simple unquote
+      }
+    }
+    return raw.slice(1, -1).replaceAll("''", "'");
+  }
+  return raw;
+}
+
+function catalogSlug(value: string): string {
+  return (
+    value
+      .toLowerCase()
+      .replaceAll(/[^a-z0-9]+/g, "-")
+      .replaceAll(/-+/g, "-")
+      .replaceAll(/^-|-$/g, "") || "catalog-item"
+  );
+}
+
+function skillFrontmatterWithDescription(markdown: string, fallbackDescription: string): string {
+  const { frontmatter, body } = splitMarkdownFrontmatter(markdown);
+  if (frontmatter && frontmatterField(frontmatter, "description")) return markdown;
+  const description = fallbackDescription.trim() || "Installed skill";
+  if (frontmatter) {
+    return `---\n${frontmatter.trimEnd()}\ndescription: ${JSON.stringify(description)}\n---\n\n${body.trimStart()}`;
+  }
+  return `---\ndescription: ${JSON.stringify(description)}\n---\n\n${markdown.trimStart()}`;
+}
+
+async function catalogFilesForSkill(catalogPath: string): Promise<string[]> {
+  const cached = catalogCache?.find((item) => item.path === catalogPath && item.kind === "skill");
+  let files = cached?.files;
+  if (!files) {
+    const all = await getCatalogItems();
+    files = all.find((item) => item.path === catalogPath && item.kind === "skill")?.files;
+  }
+  const skillDir = `${path.posix.dirname(catalogPath)}/`;
+  const paths = new Set<string>([catalogPath]);
+  for (const file of files ?? []) {
+    if (file.path.startsWith(skillDir)) paths.add(file.path);
+  }
+  return [...paths];
+}
+
+async function installInstructionMarkdown(
+  target: string,
+  slug: string,
+  title: string,
+  markdown: string,
+): Promise<void> {
+  const { frontmatter, body } = splitMarkdownFrontmatter(markdown);
+  const heading = title.trim() || frontmatterField(frontmatter, "name") || slug;
+  const start = `<!-- ai-engineer-coach:instruction:${slug}:start -->`;
+  const end = `<!-- ai-engineer-coach:instruction:${slug}:end -->`;
+  const block = `${start}\n## Installed instruction: ${heading}\n\n${body.trim()}\n${end}`;
+  let existing = "";
+  try {
+    existing = fs.readFileSync(target, "utf-8");
+  } catch {
+    // create a new global instructions file
+  }
+  const startIndex = existing.indexOf(start);
+  const endIndex = existing.indexOf(end);
+  let next: string;
+  if (startIndex >= 0 && endIndex > startIndex) {
+    next = `${existing.slice(0, startIndex)}${block}${existing.slice(endIndex + end.length)}`;
+  } else {
+    next = `${existing.trimEnd()}${existing.trim() ? "\n\n" : ""}${block}\n`;
+  }
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, next.endsWith("\n") ? next : `${next}\n`, "utf-8");
+}
+
 export async function installCatalogItem(params: {
   path?: string;
   kind?: string;
   title?: string;
   homeDir?: string;
-}): Promise<{ ok: boolean; path?: string; filename?: string; content?: string; error?: string }> {
+}): Promise<{
+  ok: boolean;
+  kind?: string;
+  path?: string;
+  directory?: string;
+  filename?: string;
+  files?: number;
+  message?: string;
+  error?: string;
+}> {
   const catalogPath = params.path ?? "";
-  if (!catalogPath || catalogPath.includes("..") || catalogPath.startsWith("/") || catalogPath.startsWith("\\")) {
-    return { ok: false, error: "Invalid catalog path" };
-  }
-  if (!catalogPath.split("/").every((segment) => /^[A-Za-z0-9._-]+$/.test(segment))) {
-    return { ok: false, error: "Invalid catalog path" };
-  }
-  const url = new URL(`https://raw.githubusercontent.com/github/awesome-copilot/main/${catalogPath}`);
-  if (url.hostname !== "raw.githubusercontent.com" || !url.pathname.startsWith("/github/awesome-copilot/")) {
-    return { ok: false, error: "Invalid catalog URL" };
-  }
+  const kind = params.kind || "skill";
   try {
-    const response = await fetch(url.toString(), { redirect: "error" });
-    if (!response.ok) throw new Error(`Failed to fetch: ${response.status}`);
-    const content = await response.text();
-    if (content.length > 1024 * 1024) throw new Error("Catalog item too large");
+    catalogRawUrl(catalogPath);
     const home = params.homeDir ?? (process.env.HOME || process.env.USERPROFILE || os.homedir());
-    const kind = params.kind || "skill";
-    const slug = (params.title || catalogPath.split("/").pop() || "catalog-item")
-      .toLowerCase()
-      .replaceAll(/[^a-z0-9]+/g, "-")
-      .replaceAll(/-+/g, "-")
-      .replaceAll(/^-|-$/g, "") || "catalog-item";
-    const filename = catalogPath.split("/").pop() || `${slug}.md`;
-    const base =
-      kind === "agent"
-        ? path.join(home, ".config", "opencode", "agents")
-        : kind === "instruction"
-          ? path.join(home, ".config", "opencode", "instructions")
-          : path.join(home, ".config", "opencode", "skills", slug);
-    const target = path.resolve(base, kind === "skill" ? filename : `${slug}.md`);
-    if (!target.startsWith(path.resolve(base) + path.sep)) throw new Error("Invalid install path");
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, content, "utf-8");
-    return { ok: true, path: target, filename: `${slug}/${filename}`, content };
+    if (kind === "skill") {
+      const skillDirCatalogPath = path.posix.dirname(catalogPath);
+      const skillId = catalogSlug(path.posix.basename(skillDirCatalogPath));
+      const prefix = `${skillDirCatalogPath}/`;
+      const entries = await catalogFilesForSkill(catalogPath);
+      if (entries.length > CATALOG_SKILL_MAX_FILES) throw new Error("Catalog skill has too many files");
+      const fetched: Array<{ relativePath: string; content: string }> = [];
+      let totalBytes = 0;
+      for (const entry of entries) {
+        const relativePath = entry.slice(prefix.length);
+        if (!relativePath || relativePath.split("/").some((segment) => !segment || segment === "." || segment === "..")) {
+          throw new Error("Invalid catalog asset path");
+        }
+        const content = await fetchCatalogFile(entry);
+        totalBytes += Buffer.byteLength(content, "utf-8");
+        if (totalBytes > CATALOG_SKILL_MAX_BYTES) throw new Error("Catalog skill is too large");
+        fetched.push({ relativePath, content });
+      }
+      const base = path.join(home, ".config", "opencode", "skills", skillId);
+      const mainFile = fetched.find((file) => file.relativePath === path.posix.basename(catalogPath));
+      if (mainFile?.relativePath === "SKILL.md") {
+        mainFile.content = skillFrontmatterWithDescription(
+          mainFile.content,
+          params.title || skillId.replaceAll("-", " "),
+        );
+      }
+      for (const file of fetched) {
+        const target = path.resolve(base, file.relativePath);
+        if (!target.startsWith(path.resolve(base) + path.sep)) throw new Error("Invalid install path");
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, file.content, "utf-8");
+      }
+      const skillPath = path.join(base, path.posix.basename(catalogPath));
+      return {
+        ok: true,
+        kind,
+        path: skillPath,
+        directory: base,
+        filename: `${skillId}/${path.posix.basename(catalogPath)}`,
+        files: fetched.length,
+        message: `Installed skill ${skillId} to ~/.config/opencode/skills/${skillId} (${fetched.length} file${fetched.length === 1 ? "" : "s"})`,
+      };
+    }
+
+    const content = await fetchCatalogFile(catalogPath);
+    if (kind === "agent") {
+      const rawName = path.posix
+        .basename(catalogPath)
+        .replace(/\.agent\.md$/i, "")
+        .replace(/\.md$/i, "");
+      const slug = catalogSlug(rawName || params.title || "catalog-agent");
+      const { frontmatter, body } = splitMarkdownFrontmatter(content);
+      const description =
+        frontmatterField(frontmatter, "description") || params.title || slug.replaceAll("-", " ");
+      const markdown = `---\ndescription: ${JSON.stringify(description)}\nmode: subagent\n---\n\n${body.trim()}\n`;
+      const base = path.join(home, ".config", "opencode", "agents");
+      const target = path.resolve(base, `${slug}.md`);
+      if (!target.startsWith(path.resolve(base) + path.sep)) throw new Error("Invalid install path");
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, markdown, "utf-8");
+      return {
+        ok: true,
+        kind,
+        path: target,
+        directory: base,
+        filename: `${slug}.md`,
+        message: `Installed agent ${slug} to ~/.config/opencode/agents/${slug}.md`,
+      };
+    }
+
+    const rawInstructionName = path.posix
+      .basename(catalogPath)
+      .replace(/\.instructions\.md$/i, "")
+      .replace(/\.md$/i, "");
+    const slug = catalogSlug(rawInstructionName || params.title || "catalog-instruction");
+    const target = path.join(home, ".config", "opencode", "AGENTS.md");
+    await installInstructionMarkdown(target, slug, params.title || slug.replaceAll("-", " "), content);
+    return {
+      ok: true,
+      kind,
+      path: target,
+      directory: path.dirname(target),
+      filename: "AGENTS.md",
+      message: `Installed instruction ${slug} into ~/.config/opencode/AGENTS.md`,
+    };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }

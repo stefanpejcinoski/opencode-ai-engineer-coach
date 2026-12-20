@@ -573,7 +573,13 @@ function richResponses() {
     },
     installCatalogItem: {
       ok: true,
-      json: { output: { ok: true, path: "/tmp/home/.config/opencode/instructions/context7.md" } },
+      json: {
+        output: {
+          ok: true,
+          path: "/tmp/home/.config/opencode/AGENTS.md",
+          message: "Installed instruction context7 into ~/.config/opencode/AGENTS.md",
+        },
+      },
     },
     explainRule: {
       ok: true,
@@ -1693,7 +1699,7 @@ describe("GUI mock-data end-to-end", () => {
       title: "Context7",
     });
     tree = panel.render(view, {});
-    expect(json(tree)).toContain("Installed to /tmp/home/.config/opencode/instructions/context7.md");
+    expect(json(tree)).toContain("Installed instruction context7 into ~/.config/opencode/AGENTS.md");
 
     // Context Health: instruction review result and working session drilldown RPC.
     findButton(tree, "Context Health").args[0].onPress();

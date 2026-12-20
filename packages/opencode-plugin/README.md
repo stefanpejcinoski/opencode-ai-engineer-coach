@@ -70,7 +70,7 @@ Open **Coach** from the titlebar, the command palette (**AI Engineer Coach: Open
 - All analysis and rule evaluation runs locally.
 - Network/model access happens only on explicit actions:
   - Learning quiz/resources, rule drafting/explain, and Context Health review use OpenCode's configured model.
-  - Skill Finder catalog discover/install fetches the public community catalog and writes installed items under `~/.config/opencode/{skills,agents,instructions}` with path validation.
+  - Skill Finder catalog discover/install fetches the public community catalog and installs OpenCode-discoverable items under `~/.config/opencode/` (`skills/<skill-id>/` with supporting files, `agents/<agent>.md`, or an instruction block in `AGENTS.md`) with path and size validation.
 - Rule saves write only to `~/.ai-engineer-coach/rules/` after parse validation. New personal/project rules load only after explicit approval in the Rules trust panel; approvals and rejections live in `~/.ai-engineer-coach/rule-trust.json`.
 - Share PNG export writes `~/Downloads/ai-engineer-coach-share-YYYY-MM-DD.png`.
 - Token Usage and Burndown are local estimates, not billing-grade figures. The monthly token budget is stored in `~/.ai-engineer-coach/settings.json`.

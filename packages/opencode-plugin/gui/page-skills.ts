@@ -70,6 +70,8 @@ export function renderSkillsPage(ctx: PageContext): UiNode {
                       text: "Install",
                       size: "small",
                       variant: "outline",
+                      disabled: Boolean(ctx.ui.skills.catalogInstallingPath),
+                      loading: ctx.ui.skills.catalogInstallingPath === item.path,
                       onPress: () => ctx.actions.installCatalogItem(item.path ?? "", item.kind, item.title),
                     }),
                   ]),

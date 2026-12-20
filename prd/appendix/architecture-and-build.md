@@ -234,7 +234,7 @@ Key invariants:
 | Settings file | `~/.ai-engineer-coach/settings.json` | `monthlyTokenBudget` number (other keys preserved) |
 | Rule trust file | `~/.ai-engineer-coach/rule-trust.json` | `aiEngineerCoach.ruleTrust.v1`: `Record<canonicalAbsPath,{hash,approvedAt}>`; `aiEngineerCoach.ruleTrust.rejected.v1`: `Record<canonicalAbsPath,hash>` |
 | Rule/metric markdown | `~/.ai-engineer-coach/rules|metrics/`, `<workspace>/.ai-engineer-coach/rules|metrics/` | Built-in 45 rules/10 metrics in package; personal/project user files |
-| Catalog installs | `~/.config/opencode/skills/<slug>/<file>`, `agents/<slug>.md`, `instructions/<slug>.md` | Explicit user installs |
+| Catalog installs | `~/.config/opencode/skills/<skill-id>/`, `agents/<slug>.md`, `AGENTS.md` | Explicit user installs |
 | Share card | `~/Downloads/ai-engineer-coach-share-YYYY-MM-DD.png` | PNG export |
 | In-memory | `CoachService` sessions/analyzer/llm state, rule engine layers/pending map, catalog cache, GUI controller/app/editor state | Reset on server/runtime reload or sync; pending rule list rebuilt each `reloadLocalRules` |
 
@@ -252,7 +252,7 @@ No application database, parse cache, runtime log file, telemetry store or sessi
 
 - Read-only OpenCode SQLite/JSON; no telemetry; no network/model on load/sync.
 - **LLM prompt redaction**: `generateCoachText` applies `redactSecrets` to every prompt before `ctx.experimental.generate.text`; tool results pass through `redactSecrets(JSON.stringify(...))` once at egress. Prompts include explicit untrusted-data guard text; context review prompt marks file/workspace content untrusted; model outputs are parsed defensively and clamped (quiz choices/indices, resources HTTPS URLs only, review scores/categories/finding caps, rule markdown must parse).
-- **Network**: only explicit Skill Finder catalog calls; path validation before raw download (`[A-Za-z0-9._-]` segments, no traversal) and containment check before install; 5 MiB feed/1 MiB item caps; `redirect:"error"`. Catalog titles/descriptions/categories are neutralized to "AI assistant" wording before display.
+- **Network**: only explicit Skill Finder catalog calls; path validation before raw download (`[A-Za-z0-9._-]` segments, no traversal) and containment check before install; 5 MiB feed, 5 MiB/file, 12 MiB and 200 files per skill caps; `redirect:"error"`. Catalog titles/descriptions/categories are neutralized to "AI assistant" wording before display.
 - **Links**: GUI validates external URLs (`https://`, no control chars/whitespace, no userinfo) before `System.OpenExternal`.
 - **Remote servers**: GUI renders local-only notice and performs no RPC/spawn when `Server.IsLocal()` is false; server plugin itself has no remote-check because OpenCode server data is local to the server host.
 - **Workspace scans**: Context Health review reads workspace README/manifests/context files (snippets truncated to 3000 chars per file) only on explicit review; config-health scan reads known file patterns; SDLC repo scan only checks git HEAD/marker existence and names.

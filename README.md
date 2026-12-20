@@ -113,7 +113,7 @@ All analysis data stays local. Session files are opened read-only. There is no t
 Network or model calls happen only on explicit actions:
 
 - **Model flows** use OpenCode's configured model (`ctx.experimental.generate.text`) when available, with local fallbacks for quiz/resources/rule explain where applicable. Nothing is sent until a generate/review/explain action is pressed.
-- **Skill Finder catalog** — **Find matching catalog items** fetches the public community catalog; **Install** downloads the selected file from GitHub and writes it under `~/.config/opencode/` (`skills`, `agents`, or `instructions`) with path validation.
+- **Skill Finder catalog** — **Find matching catalog items** fetches the public community catalog; **Install** downloads from GitHub with path validation and writes an OpenCode-discoverable item: skills install their full folder under `~/.config/opencode/skills/<skill-id>/`, agents install to `~/.config/opencode/agents/<agent>.md`, and instructions are added to `~/.config/opencode/AGENTS.md`.
 - **SDLC repository scan** is read-only (git metadata and project markers in workspace roots).
 
 Local files written by the plugin:
@@ -124,7 +124,9 @@ Local files written by the plugin:
 | `~/.ai-engineer-coach/rule-trust.json` | Rule approvals and rejections |
 | `~/.ai-engineer-coach/settings.json` | Monthly token budget and local settings |
 | `~/Downloads/ai-engineer-coach-share-YYYY-MM-DD.png` | Share card export (or configured download directory) |
-| `~/.config/opencode/{skills,agents,instructions}/` | Explicitly installed catalog items |
+| `~/.config/opencode/skills/<skill-id>/` | Explicitly installed catalog skills (including supporting files) |
+| `~/.config/opencode/agents/<agent>.md` | Explicitly installed catalog agents |
+| `~/.config/opencode/AGENTS.md` | Explicitly installed catalog instructions |
 
 Token Usage and Burndown are local estimates computed from session token records, not billing-grade statements. The monthly token budget is stored in `~/.ai-engineer-coach/settings.json`.
 

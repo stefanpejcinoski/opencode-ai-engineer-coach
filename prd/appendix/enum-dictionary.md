@@ -219,7 +219,7 @@ Other kinds remain in the core union for vendored harnesses but are not produced
 | Rule trust file | `~/.ai-engineer-coach/rule-trust.json` |
 | Settings file | `~/.ai-engineer-coach/settings.json` (`monthlyTokenBudget`) |
 | Share card export | `<downloadDir or ~/Downloads>/ai-engineer-coach-share-YYYY-MM-DD.png` (900×500 PNG) |
-| Catalog install dirs | `~/.config/opencode/skills/<slug>/<filename>`, `~/.config/opencode/agents/<slug>.md`, `~/.config/opencode/instructions/<slug>.md` |
+| Catalog install dirs | `~/.config/opencode/skills/<skill-id>/` (full skill folder), `~/.config/opencode/agents/<slug>.md`, `~/.config/opencode/AGENTS.md` (instruction block) |
 | OpenCode data roots | `XDG_DATA_HOME/opencode` or `~/.local/share/opencode`; macOS `~/Library/Application Support/opencode`; Windows `LOCALAPPDATA/opencode` |
 | OpenCode config dir used for skills | `~/.config/opencode/skills` (scanned personal skill files; vendored config helper also scans legacy personal skill roots) |
 | Env vars read by current plugin | `HOME`, `USERPROFILE`, `LOCALAPPDATA`, `XDG_DATA_HOME`; vendored core also references `XDG_CONFIG_HOME`, `APPDATA`, `AEC_PARSE_SHARDS` and legacy host paths |
@@ -245,9 +245,9 @@ Other kinds remain in the core union for vendored harnesses but are not produced
 ### 13.2 Community Catalog
 
 - `CATALOG_BASE` in `src/extensions.ts` (public community catalog host); `CATALOG_FEEDS`: slugs `skills` (kind skill), `agents` (kind agent), `instructions` (kind instruction).
-- Fetch: `redirect:"error"`, feed byte cap `CATALOG_MAX_BYTES = 5 MiB`; item requires non-empty title and valid path `startsWith(slug+"/")`, ends `.md`, each segment matches `/^[A-Za-z0-9._-]+$/` and not `.`/`..`; optional `skillFile` for skills; `id = "{kind}:{path}"`; provider wording neutralized via `neutralizeProviderText` (replaces provider name with `"AI assistant"`).
+- Fetch: `redirect:"error"`, feed byte cap `CATALOG_MAX_BYTES = 5 MiB`; item requires non-empty title and valid path `startsWith(slug+"/")`, ends `.md`, each segment matches `/^[A-Za-z0-9._-]+$/` and not `.`/`..`; optional `skillFile` for skills; skill `files` entries `{path,size?}` must start `${slug}/` with safe segments (no `.md` requirement); `id = "{kind}:{path}"`; provider wording neutralized via `neutralizeProviderText` (replaces provider name with `"AI assistant"`).
 - Discover: `limit` default 20 clamped 1–50; query + top 30 workflow cluster prompt text; token scoring weights shared tokens ×10, title-shared ×15, full-query substring ×25; sorts score desc then title; `totalScanned` = total items; module-level cache has no TTL; network/parse errors throw (GUI shows error text).
-- Install: rejects `..`, leading slashes, invalid segments; download URL fixed to raw GitHub host path with `redirect:"error"` and content cap 1 MiB; slug lowercased non-alnum → `-`; installs under `~/.config/opencode/...`; returns `{ok, path, filename, content?}` or `{ok:false, error}`.
+- Install: rejects `..`, leading slashes, invalid segments; download URLs fixed to raw GitHub host path with `redirect:"error"`; per-file cap 5 MiB, skill cap 200 files/12 MiB; skill installs full folder to `~/.config/opencode/skills/<skill-id>/` (adds frontmatter `description` when missing); agent installs `~/.config/opencode/agents/<slug>.md` with OpenCode `description`/`mode: subagent` frontmatter; instruction inserts/replaces marker block in `~/.config/opencode/AGENTS.md`; returns `{ok, kind?, path, directory, filename, files?, message}` or `{ok:false, error}`.
 
 ### 13.3 Agentic SDLC
 

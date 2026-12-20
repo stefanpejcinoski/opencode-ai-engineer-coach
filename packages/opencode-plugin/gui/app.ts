@@ -137,6 +137,7 @@ export interface SkillsUiState {
   catalogError?: string;
   catalogMessage?: string;
   catalogQuery?: string;
+  catalogInstallingPath?: string;
 }
 
 export interface ContextUiState {
@@ -836,24 +837,26 @@ export function createCoachApp(options: AppOptions): CoachApp {
       actions.discoverCatalog(query);
     },
     installCatalogItem(path, kind, title) {
+      uiState.skills.catalogInstallingPath = path;
       uiState.skills.catalogMessage = "Installing catalog item…";
       bump();
       options.spawn(async () => {
         try {
-          const result = await options.rpc<{ ok?: boolean; path?: string; error?: string }>("installCatalogItem", {
+          const result = await options.rpc<{ ok?: boolean; path?: string; message?: string; error?: string }>("installCatalogItem", {
             path,
             kind,
             title,
           });
           uiState.skills.catalogMessage = result.ok
-            ? `Installed to ${result.path ?? "OpenCode skills"}`
+            ? (result.message ?? `Installed to ${result.path ?? "OpenCode skills"}`)
             : result.error ?? "Install failed.";
           if (result.ok) {
-            options.system?.Toast?.("Catalog item installed", result.path ?? "OpenCode skills", "success");
+            options.system?.Toast?.("Catalog item installed", result.path ?? result.message ?? "OpenCode skills", "success");
           }
         } catch (error) {
           uiState.skills.catalogMessage = messageOf(error);
         }
+        uiState.skills.catalogInstallingPath = undefined;
         bump();
       });
     },

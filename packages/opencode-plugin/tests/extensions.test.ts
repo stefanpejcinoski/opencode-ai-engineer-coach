@@ -182,7 +182,7 @@ describe("LLM generation flows", () => {
 });
 
 describe("Community catalog", () => {
-  it("fetches, matches, and installs a catalog skill safely", async () => {
+  it("fetches, matches, and installs catalog skills, agents, and instructions in OpenCode formats", async () => {
     const fetchMock = vi.fn(async (url: string | URL) => {
       const text = String(url);
       if (text.endsWith("/data/skills.json")) {
@@ -194,17 +194,65 @@ describe("Community catalog", () => {
                 description: "Run tests for changed files, like GitHub Copilot suggests",
                 category: "Copilot testing",
                 skillFile: "skills/test-runner/SKILL.md",
+                files: [
+                  { path: "skills/test-runner/SKILL.md", size: 42 },
+                  { path: "skills/test-runner/references/guide.md", size: 20 },
+                  { path: "skills/test-runner/scripts/run.py", size: 15 },
+                ],
               },
             ],
           }),
           { status: 200 },
         );
       }
-      if (text.endsWith("/data/agents.json") || text.endsWith("/data/instructions.json")) {
-        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      if (text.endsWith("/data/agents.json")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                title: "Code Reviewer",
+                description: "Reviews changes for bugs",
+                path: "agents/code-reviewer.agent.md",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (text.endsWith("/data/instructions.json")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                title: "Context7",
+                description: "Use up-to-date docs",
+                path: "instructions/context7.instructions.md",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
       }
       if (text.includes("raw.githubusercontent.com/github/awesome-copilot/main/skills/test-runner/SKILL.md")) {
         return new Response("# Test Runner\nRun tests.", { status: 200 });
+      }
+      if (text.includes("raw.githubusercontent.com/github/awesome-copilot/main/skills/test-runner/references/guide.md")) {
+        return new Response("# Guide\nUse fixtures.", { status: 200 });
+      }
+      if (text.includes("raw.githubusercontent.com/github/awesome-copilot/main/skills/test-runner/scripts/run.py")) {
+        return new Response("print('run tests')\n", { status: 200 });
+      }
+      if (text.includes("raw.githubusercontent.com/github/awesome-copilot/main/agents/code-reviewer.agent.md")) {
+        return new Response(
+          "---\nname: Code Reviewer\ndescription: Reviews changes for bugs\nmodel: [\"GPT-5\"]\ntools: [vscode/runCommand]\n---\n\nReview changes carefully.\n",
+          { status: 200 },
+        );
+      }
+      if (text.includes("raw.githubusercontent.com/github/awesome-copilot/main/instructions/context7.instructions.md")) {
+        return new Response(
+          "---\ndescription: Use up-to-date docs\napplyTo: '**'\n---\n\nUse Context7 for library docs.\n",
+          { status: 200 },
+        );
       }
       return new Response("not found", { status: 404 });
     });
@@ -213,14 +261,13 @@ describe("Community catalog", () => {
     const discovered = await discoverCatalog({
       clusters: [{ label: "run tests for changed files" }],
     });
-    expect(discovered.totalScanned).toBe(1);
-    expect(discovered.items[0]).toMatchObject({
-      kind: "skill",
+    expect(discovered.totalScanned).toBe(3);
+    expect(discovered.items.find((item) => item.kind === "skill")).toMatchObject({
       title: "AI assistant Test Runner Skill",
       path: "skills/test-runner/SKILL.md",
+      files: expect.arrayContaining([expect.objectContaining({ path: "skills/test-runner/scripts/run.py" })]),
     });
-    expect(discovered.items[0].relevanceScore).toBeGreaterThan(0);
-    expect(JSON.stringify(discovered.items[0])).not.toMatch(/copilot/i);
+    expect(JSON.stringify(discovered.items)).not.toMatch(/copilot/i);
 
     const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "coach-catalog-"));
     try {
@@ -231,10 +278,54 @@ describe("Community catalog", () => {
         homeDir: tmpHome,
       });
       expect(installed.ok).toBe(true);
+      expect(installed.files).toBe(3);
       expect(installed.path).toBe(
-        path.join(tmpHome, ".config", "opencode", "skills", "test-runner-skill", "SKILL.md"),
+        path.join(tmpHome, ".config", "opencode", "skills", "test-runner", "SKILL.md"),
       );
-      expect(fs.readFileSync(installed.path!, "utf-8")).toContain("Test Runner");
+      const skillMd = fs.readFileSync(installed.path!, "utf-8");
+      expect(skillMd).toContain("# Test Runner");
+      expect(skillMd).toContain("description:");
+      expect(fs.readFileSync(path.join(tmpHome, ".config/opencode/skills/test-runner/references/guide.md"), "utf-8")).toContain("Use fixtures");
+      expect(fs.readFileSync(path.join(tmpHome, ".config/opencode/skills/test-runner/scripts/run.py"), "utf-8")).toContain("run tests");
+
+      const agent = await installCatalogItem({
+        path: "agents/code-reviewer.agent.md",
+        kind: "agent",
+        title: "Code Reviewer",
+        homeDir: tmpHome,
+      });
+      expect(agent.ok).toBe(true);
+      const agentPath = path.join(tmpHome, ".config/opencode/agents/code-reviewer.md");
+      expect(agent.path).toBe(agentPath);
+      const agentMd = fs.readFileSync(agentPath, "utf-8");
+      expect(agentMd).toContain("description: \"Reviews changes for bugs\"");
+      expect(agentMd).toContain("mode: subagent");
+      expect(agentMd).toContain("Review changes carefully.");
+      expect(agentMd).not.toContain("vscode/runCommand");
+
+      const agentsPath = path.join(tmpHome, ".config/opencode/AGENTS.md");
+      fs.writeFileSync(agentsPath, "# Existing guidance\n", "utf-8");
+      const instruction = await installCatalogItem({
+        path: "instructions/context7.instructions.md",
+        kind: "instruction",
+        title: "Context7",
+        homeDir: tmpHome,
+      });
+      expect(instruction.ok).toBe(true);
+      expect(instruction.path).toBe(agentsPath);
+      let agentsMd = fs.readFileSync(agentsPath, "utf-8");
+      expect(agentsMd).toContain("# Existing guidance");
+      expect(agentsMd).toContain("## Installed instruction: Context7");
+      expect(agentsMd).toContain("Use Context7 for library docs.");
+      expect(agentsMd).not.toContain("applyTo");
+      await installCatalogItem({
+        path: "instructions/context7.instructions.md",
+        kind: "instruction",
+        title: "Context7",
+        homeDir: tmpHome,
+      });
+      agentsMd = fs.readFileSync(agentsPath, "utf-8");
+      expect(agentsMd.split("## Installed instruction: Context7")).toHaveLength(2);
 
       const invalid = await installCatalogItem({ path: "../escape.md", kind: "skill", homeDir: tmpHome });
       expect(invalid.ok).toBe(false);

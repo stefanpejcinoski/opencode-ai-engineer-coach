@@ -136,9 +136,9 @@ Trust semantics (`src/core/rule-trust.ts` + `CoachService`):
 | `~/.ai-engineer-coach/settings.json` | Monthly token budget | Burndown **Save budget** (`setTokenBudget`) | Non-negative number validation |
 | `~/.ai-engineer-coach/rule-trust.json` | Approvals + rejections | Trust panel actions / threshold update | SHA-256 content binding; malformed file tolerated |
 | `~/Downloads/ai-engineer-coach-share-YYYY-MM-DD.png` | Share card PNG | Level Up → Share **Download PNG card** (`exportShareCard`) | `downloadDir` override in tests; creates directory; error returned as `{ ok:false, error }` |
-| `~/.config/opencode/skills/<slug>/<filename>` | Installed community skill | Skill Finder catalog **Install** (`installCatalogItem`) | Explicit action; catalog path validation; HTTPS raw fetches only; size ≤ 1 MiB; path traversal rejected |
-| `~/.config/opencode/agents/<slug>.md` | Installed agent | Same | Same validations |
-| `~/.config/opencode/instructions/<slug>.md` | Installed instruction | Same | Same validations |
+| `~/.config/opencode/skills/<skill-id>/` | Installed community skill folder (`SKILL.md` + supporting files) | Skill Finder catalog **Install** (`installCatalogItem`) | Explicit action; catalog path validation; HTTPS raw fetches only; ≤5 MiB/file, ≤12 MiB and 200 files per skill; path traversal rejected |
+| `~/.config/opencode/agents/<slug>.md` | Installed agent (`description`, `mode: subagent`) | Same | Same validations; catalog-specific fields stripped |
+| `~/.config/opencode/AGENTS.md` | Installed instruction block (marker-delimited, idempotent per slug) | Same | Same validations; preserves existing file content |
 
 Session data is read-only. No cache directory is created by the OpenCode plugin for its own analysis (in-process `Analyzer`), and there is no telemetry/background log file.
 
@@ -267,7 +267,7 @@ GUI Store preference object (opaque to OpenCode; plugin reads/writes through `St
 | `sync()` / `reloadLocalRules()` | RPC `sync` | — | `{ sessions }` | Parses OpenCode sessions and reloads gated personal/project rules + metrics |
 | `detectLlmAvailability` / `generateCoachText` | Server plugin setup / explicit LLM RPCs | ctx; prompt, model? | boolean; text | Checks `ctx.experimental.generate.text` + `ctx.model.default()`; redacts prompt; model precedence explicit → `ctx.options.model` → default |
 | `createFileTrustStore` / `getRuleTrustPath` | CoachService constructor | trustFile? | Memento | `~/.ai-engineer-coach/rule-trust.json` |
-| `extension catalog install` (`installCatalogItem`) | Skill Finder explicit Install | `{ path, kind, title }` | `{ ok, path?, filename?, content?, error? }` | Writes under `~/.config/opencode/{skills,agents,instructions}` with path validation |
+| `extension catalog install` (`installCatalogItem`) | Skill Finder explicit Install | `{ path, kind, title }` | `{ ok, kind?, path?, directory?, filename?, files?, message?, error? }` | Writes `~/.config/opencode/skills/<skill-id>/`, `agents/<slug>.md`, or an `AGENTS.md` block with path validation |
 | `exportShareCard` | Share page Download PNG card | filter | `{ ok, path?, filename?, bytes?, error? }` | Writes `~/Downloads/ai-engineer-coach-share-YYYY-MM-DD.png` (or configured download dir) |
 
 ## Page Relationships
@@ -290,7 +290,7 @@ GUI Store preference object (opaque to OpenCode; plugin reads/writes through `St
 - **Rule trust durability:** decisions stored in `~/.ai-engineer-coach/rule-trust.json`; approvals keyed by canonical path + SHA-256 content hash (`approvedAt` epoch ms); rejections keyed by canonical path + hash; editing content invalidates approval and reopens pending; rejecting hides pending across `sync()` until content changes; approving removes rejection; revoking removes approval and reloads rules.
 - **Rule save/threshold semantics (current behavior + known gaps):** `saveRule` validates parse, confines writes to personal/project rule paths, adds pending, and also registers the rule in memory immediately (so it can be used this session before approval; on reload it is pending until approved). `updateRuleThreshold` writes the source and auto-approves the file. Gap S3 tracks separating preview override vs explicit save/approval; keep these behaviors documented/recreated only if matching current state, and fix in parity work if required.
 - **Workspace/project trust gap:** `rule-loader` supports a workspace trust provider (defaults to trusted) but OpenCode `CoachService` does not set one or collect explicit per-workspace opt-in; project rule/metric files require per-file TOFU approval only. Personal/project metric files are loaded through the trust gate (S2 gap updated).
-- **Path safety:** `saveRule`/`updateRuleThreshold` refuse writes outside personal rules dir or valid project `.ai-engineer-coach/rules/*.md` path; catalog install validates non-`..`/non-absolute segments, host/path prefix, max 1 MiB, and target under allowed base; `openExternal` requires `https://`, no userinfo, no control chars.
+- **Path safety:** `saveRule`/`updateRuleThreshold` refuse writes outside personal rules dir or valid project `.ai-engineer-coach/rules/*.md` path; catalog install validates non-`..`/non-absolute segments, host/path prefix, max 5 MiB per file (12 MiB and 200 files per skill), and target under allowed base; `openExternal` requires `https://`, no userinfo, no control chars.
 - **Privacy/security:** read-only OpenCode session access; no telemetry; explicit model calls only; every server LLM prompt passes through `redactSecrets`; no GUI `network` capability; catalog/Share writes only on explicit actions; no writes to OpenCode session files or outside documented paths. Approval/rejection maps are plain JSON files (local user files) — protect via filesystem permissions as for any local config; writes not locked/atomic.
 - **Build/What's New helpers:** `core/whats-new.ts` and `core/build-info.ts` are retained vendored modules with no plugin glue; `plugin.toml`/`package.json` version `0.1.0` is static.
 - **Remote server:** GUI renders only the remote-only notice and performs no RPC/spawn; titlebar busy false. Local analysis is required.
