@@ -94,7 +94,8 @@ export interface AppActions {
   explainRule(): void;
   updateRuleThreshold(key: string, value: number): void;
   reviewContextFiles(): void;
-  discoverCatalog(): void;
+  discoverCatalog(query?: string): void;
+  openSkillSuggestion(clusterId: string, query: string): void;
   installCatalogItem(path: string, kind: string | undefined, title: string | undefined): void;
   approveRuleFile(filePath: string): void;
   rejectRuleFile(filePath: string): void;
@@ -128,6 +129,7 @@ export interface SkillsUiState {
   catalogItems: CatalogItem[];
   catalogError?: string;
   catalogMessage?: string;
+  catalogQuery?: string;
 }
 
 export interface ContextUiState {
@@ -739,13 +741,16 @@ export function createCoachApp(options: AppOptions): CoachApp {
         bump();
       });
     },
-    discoverCatalog() {
+    discoverCatalog(query) {
       uiState.skills.catalogStatus = "loading";
       uiState.skills.catalogError = undefined;
+      uiState.skills.catalogQuery = query?.trim() || undefined;
       bump();
       options.spawn(async () => {
         try {
-          const result = await options.rpc<{ items?: CatalogItem[] }>("discoverCatalog", { filter: wire() });
+          const input: Record<string, unknown> = { filter: wire() };
+          if (uiState.skills.catalogQuery) input.query = uiState.skills.catalogQuery;
+          const result = await options.rpc<{ items?: CatalogItem[] }>("discoverCatalog", input);
           uiState.skills.catalogItems = Array.isArray(result.items) ? result.items : [];
           uiState.skills.catalogStatus = "done";
         } catch (error) {
@@ -754,6 +759,11 @@ export function createCoachApp(options: AppOptions): CoachApp {
         }
         bump();
       });
+    },
+    openSkillSuggestion(clusterId, query) {
+      uiState.openSkills[clusterId] = true;
+      actions.navigate("skills");
+      actions.discoverCatalog(query);
     },
     installCatalogItem(path, kind, title) {
       uiState.skills.catalogMessage = "Installing catalog item…";

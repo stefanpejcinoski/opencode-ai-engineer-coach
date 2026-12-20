@@ -407,6 +407,25 @@ function richResponses() {
         },
       },
     },
+    discoverCatalog: {
+      ok: true,
+      json: {
+        output: {
+          totalScanned: 1,
+          items: [
+            {
+              id: "instruction:instructions/context7.instructions.md",
+              kind: "instruction",
+              title: "Context7",
+              description: "Use Context7 docs in prompts",
+              category: "documentation",
+              path: "instructions/context7.instructions.md",
+              matchReasons: ["Matches: context7"],
+            },
+          ],
+        },
+      },
+    },
     getContextHealth: {
       ok: true,
       json: {
@@ -820,6 +839,36 @@ describe("GUI populated pages", () => {
     expect(json(tree)).toContain("Project A");
     expect(json(tree)).toContain("mostly weekdays");
     expect(json(tree)).toContain("TypeScript, Rust");
+  });
+
+  it("opens Skill Finder with catalog matches from a dashboard workflow suggestion", async () => {
+    const h = makeHarness();
+    const panel = h.registrations.panels[0];
+    panel.render(view, {});
+    await drain(h);
+
+    let tree = panel.render(view, {});
+    const suggestion = findNode(
+      tree,
+      (node) => node.type === "frame" && node.args?.[0]?.key === "wf-wf-1",
+    );
+    expect(suggestion).not.toBeNull();
+    expect(json(suggestion)).toContain("Find & install in Skill Finder");
+    suggestion.args[0].onPress();
+    await drain(h);
+
+    const catalogCall = h.rpcLog.find((call) => call.method === "discoverCatalog");
+    expect(catalogCall.input.query).toContain("run tests for changed files");
+    tree = panel.render(view, {});
+    expect(json(tree)).toContain("Skill Finder");
+    expect(json(tree)).toContain("Showing catalog matches for");
+    expect(json(tree)).toContain("Context7");
+    expect(json(tree)).toContain("Install");
+    const skillCard = findNode(
+      tree,
+      (node) => node.type === "collapsible" && node.args?.[0]?.key === "skill-wf-1",
+    );
+    expect(skillCard.args[0].open).toBe(true);
   });
 
   it("renders curiosity, anti-patterns and collapses findings", async () => {

@@ -1085,17 +1085,20 @@ export class CoachService {
     const rec = isRecord(params) ? params : {};
     const filterSource = isRecord(rec.filter) ? rec.filter : rec;
     const filter = validateDateFilter(filterSource);
+    const hasQuery = isString(rec.query) && rec.query.trim().length > 0;
     const clusters = Array.isArray(rec.clusters)
       ? rec.clusters.filter(isRecord).map((cluster) => ({
           label: isString(cluster.label) ? cluster.label : undefined,
           canonicalPrompt: isString(cluster.canonicalPrompt) ? cluster.canonicalPrompt : undefined,
           examples: Array.isArray(cluster.examples) ? cluster.examples.filter(isString) : undefined,
         }))
-      : this.analyzer.getWorkflowOptimization(filter).clusters.slice(0, 30).map((cluster) => ({
-          label: cluster.label,
-          canonicalPrompt: cluster.canonicalPrompt,
-          examples: cluster.examples,
-        }));
+      : hasQuery
+        ? []
+        : this.analyzer.getWorkflowOptimization(filter).clusters.slice(0, 30).map((cluster) => ({
+            label: cluster.label,
+            canonicalPrompt: cluster.canonicalPrompt,
+            examples: cluster.examples,
+          }));
     return discoverCatalogItems({
       query: isString(rec.query) ? rec.query : undefined,
       clusters,

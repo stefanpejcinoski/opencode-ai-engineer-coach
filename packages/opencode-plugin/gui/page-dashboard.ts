@@ -249,9 +249,21 @@ function workflowPreviewSection(
       `${workflows.clusters.length} cluster(s) · ${formatNum(workflows.totalRepetitions)} repetitions${workflows.savedMins != null ? ` · est. ${Math.round(workflows.savedMins)} min saved` : ""}`,
       { size: 11, color: "text-weak" },
     ),
-    ...workflows.clusters.slice(0, 3).map((cluster, index) =>
-      ui.frame(
-        { key: `wf-${cluster.id ?? index}`, direction: "col", gap: 2, pad: 10, fill: "surface-1", border: "border-weak", radius: 8 },
+    ...workflows.clusters.slice(0, 3).map((cluster, index) => {
+      const id = String(cluster.id ?? cluster.label ?? `cluster-${index}`);
+      const query = cluster.label ?? cluster.canonicalPrompt ?? cluster.examples?.[0] ?? "";
+      return ui.frame(
+        {
+          key: `wf-${cluster.id ?? index}`,
+          direction: "col",
+          gap: 2,
+          pad: 10,
+          fill: "surface-1",
+          border: "border-weak",
+          radius: 8,
+          cursor: "pointer",
+          onPress: () => ctx.actions.openSkillSuggestion(id, query),
+        },
         [
           ui.text(cluster.label ?? cluster.id ?? "Workflow cluster", { size: 12, weight: "semibold", color: "text-strong", wrap: true }),
           ui.text(
@@ -261,9 +273,10 @@ function workflowPreviewSection(
           cluster.examples && cluster.examples.length > 0
             ? ui.text(`e.g. ${cluster.examples[0]}`, { size: 11, color: "text-weaker", truncate: true })
             : null,
+          ui.text("Find & install in Skill Finder →", { size: 11, color: "status-info" }),
         ],
-      ),
-    ),
+      );
+    }),
     workflows.clusters.length > 3
       ? ui.text(`+${workflows.clusters.length - 3} more in Skill Finder`, { size: 11, color: "text-weaker" })
       : null,

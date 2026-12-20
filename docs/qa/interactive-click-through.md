@@ -54,11 +54,12 @@ Artifacts go to `--out` (default `/tmp/opencode/coach-qa`):
   Context Health and Level Up tabs, expands the Playground field reference, selects and tests the
   `lazy-prompting` rule (read-only, no save), clicks Explain Rule, checks threshold sliders, trust
   panel, and coverage heatmap, and clicks Sync.
-- Exercises explicit on-demand flows and verifies real outcomes: Skill Finder community catalog
-  discovery must return installable matches (or a named fetch failure), Context Health review must
-  render a `review-*` workspace review card, Learning must render quiz and resource cards, Share
-  must export a valid PNG file (PNG signature + non-trivial size), SDLC must render MCP and repo
-  scan sections, and Context Management must open a workspace Session Drilldown.
+- Exercises explicit on-demand flows and verifies real outcomes: clicking a Dashboard workflow
+  suggestion opens Skill Finder with matching installable catalog items, Skill Finder community
+  catalog discovery must return installable matches (or a named fetch failure), Context Health
+  review must render a `review-*` workspace review card, Learning must render quiz and resource
+  cards, Share must export a valid PNG file (PNG signature + non-trivial size), SDLC must render
+  MCP and repo scan sections, and Context Management must open a workspace Session Drilldown.
 - Asserts no `Harness` / `Harnesses` labels, headers, tabs, or `filter-harness` controls appear,
   no Copilot wording appears, and `harness` is not listed as a Data Explorer/Playground field.
 
@@ -74,7 +75,8 @@ inspection of the shell, but not for plugin data pages.
 ### What the automated pass covers
 
 - Plugin titlebar entry and detached dashboard window opening from the titlebar
-- Dashboard real-data load, Timeline, Coding Moments, Output, Patterns, Curiosity, Anti-Patterns
+- Dashboard real-data load and clickable workflow suggestion → Skill Finder catalog matches,
+  Timeline, Coding Moments, Output, Patterns, Curiosity, Anti-Patterns
 - Rules list, rule detail view, live Test Rule (example: `Flagged 5 / 74 · 7%`)
 - Rule Explain result, threshold sliders, Local Rules & Trust panel, Rule Coverage Heatmap
 - Rule Playground field reference (39 fields, no `harness` field)

@@ -41,6 +41,9 @@ export function renderSkillsPage(ctx: PageContext): UiNode {
           ? ui.text(ctx.ui.skills.catalogMessage, { size: 11, color: "text-weak", wrap: true })
           : null,
       ]),
+      ctx.ui.skills.catalogQuery
+        ? ui.text(`Showing catalog matches for “${ctx.ui.skills.catalogQuery}”.`, { size: 11, color: "text-weak", wrap: true })
+        : null,
       ctx.ui.skills.catalogError
         ? ui.text(ctx.ui.skills.catalogError, { size: 12, color: "status-danger", wrap: true })
         : null,

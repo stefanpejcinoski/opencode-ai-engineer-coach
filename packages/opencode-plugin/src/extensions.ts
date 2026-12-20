@@ -404,12 +404,18 @@ export async function getCatalogItems(): Promise<CatalogItem[]> {
   return catalogCache;
 }
 
+const CATALOG_STOP_WORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "into", "also", "install",
+  "https", "http", "www", "com", "org", "net", "please", "when", "want", "wants",
+  "use", "using", "can", "will", "should", "all", "any", "your", "you",
+]);
+
 function tokens(value: string): Set<string> {
   return new Set(
     value
       .toLowerCase()
       .split(/[^a-z0-9]+/)
-      .filter((word) => word.length >= 3),
+      .filter((word) => word.length >= 3 && !CATALOG_STOP_WORDS.has(word)),
   );
 }
 
@@ -425,10 +431,12 @@ export async function discoverCatalog(params: {
   const query = (params.query ?? "").trim();
   const wanted = tokens(`${query} ${clusterText}`);
   const scored = all.map((item) => {
+    const titleTokens = tokens(item.title);
     const haystack = tokens(`${item.title} ${item.description} ${item.category}`);
     const shared = [...wanted].filter((word) => haystack.has(word));
+    const titleShared = [...wanted].filter((word) => titleTokens.has(word));
     const queryMatch = query && `${item.title} ${item.description} ${item.category}`.toLowerCase().includes(query.toLowerCase());
-    const score = shared.length * 10 + (queryMatch ? 25 : 0);
+    const score = shared.length * 10 + titleShared.length * 15 + (queryMatch ? 25 : 0);
     return {
       ...item,
       relevanceScore: score,

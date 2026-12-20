@@ -206,6 +206,48 @@ def click_key(client: RuneClient, window: str, key: str, timeout: float = 12) ->
     raise QaError(f"Could not click {key}: {last_error or 'element not found'}")
 
 
+def click_key_prefix(client: RuneClient, window: str, prefix: str, timeout: float = 12) -> str:
+    deadline = time.time() + timeout
+    last_error: Exception | None = None
+    while time.time() < deadline:
+        try:
+            _, elements = get_tree(client, window)
+        except QaError:
+            time.sleep(0.25)
+            continue
+        match = next(
+            (
+                el
+                for el in elements
+                if isinstance(el.get("key"), str) and el["key"].startswith(prefix)
+            ),
+            None,
+        )
+        if match:
+            key = match["key"]
+            found = find_by_key(client, window, key)
+            if found:
+                try:
+                    result = client.call(
+                        "action",
+                        {
+                            "revision": found["revision"],
+                            "window": window,
+                            "key": key,
+                            "action": "click",
+                        },
+                    )
+                    if result.get("dispatched"):
+                        return key
+                    last_error = QaError(f"click on {key} was not dispatched")
+                except QaError as error:
+                    last_error = error
+                    if "declined action" not in str(error) and "stale tree revision" not in str(error):
+                        raise
+        time.sleep(0.15)
+    raise QaError(f"Could not click element with key prefix {prefix}: {last_error or 'not found'}")
+
+
 def scroll_key_into_view(client: RuneClient, window: str, key: str, timeout: float = 12) -> dict:
     deadline = time.time() + timeout
     last_error: Exception | None = None
@@ -267,6 +309,7 @@ def wait_page(
     needles: list[str],
     page: str,
     timeout: float = 25,
+    check_copilot: bool = True,
 ) -> list[dict]:
     elements = wait_tree(
         client,
@@ -276,7 +319,8 @@ def wait_page(
         timeout=timeout,
     )
     assert_no_harness(elements, page)
-    assert_no_copilot(elements, page)
+    if check_copilot:
+        assert_no_copilot(elements, page)
     return elements
 
 
@@ -420,6 +464,41 @@ def main() -> int:
             raise QaError("Dashboard contains harness text")
         checks.append("dashboard loads real data with no harness filter/table")
         snap("01-dashboard")
+
+        # Dashboard workflow suggestion click opens Skill Finder with matching installable items.
+        click_key_prefix(client, coach_window, "wf-")
+        # Third-party catalog descriptions may mention other AI tools, so only
+        # plugin-authored pages get the Copilot wording check.
+        wait_page(
+            client,
+            coach_window,
+            ["Skill Finder"],
+            "skill finder from dashboard suggestion",
+            check_copilot=False,
+        )
+        suggestion_elements = wait_tree(
+            client,
+            coach_window,
+            lambda els: any(
+                isinstance(el.get("key"), str) and el["key"].startswith("catalog-install-")
+                for el in els
+            )
+            or any(
+                "failed" in t.lower() or "error" in t.lower()
+                for t in texts(els)
+            ),
+            "catalog matches from dashboard suggestion",
+            timeout=90,
+        )
+        if not any(
+            isinstance(el.get("key"), str) and el["key"].startswith("catalog-install-")
+            for el in suggestion_elements
+        ):
+            raise QaError(
+                f"Dashboard suggestion did not load installable catalog matches: {texts(suggestion_elements)[-20:]}"
+            )
+        checks.append("dashboard workflow suggestion opens Skill Finder with install matches")
+        snap("01b-skill-finder-from-dashboard")
 
         # All main pages
         nav("timeline")
@@ -607,6 +686,7 @@ def main() -> int:
             coach_window,
             ["Discover repeated, workflow-like prompts", "No repeated patterns found"],
             "skill finder",
+            check_copilot=False,
         )
         click_key(client, coach_window, "skills-discover-button")
         catalog_elements = wait_tree(
@@ -700,8 +780,7 @@ def main() -> int:
         quiz_elements = wait_tree(
             client,
             coach_window,
-            lambda els: any(el.get("key") == "quiz-0" for el in els)
-            or any("failed" in t.lower() or "error" in t.lower() or "unavailable" in t.lower() for t in texts(els)),
+            lambda els: any(el.get("key") == "quiz-0" for el in els),
             "learning quiz",
             timeout=120,
         )
@@ -711,8 +790,7 @@ def main() -> int:
         resource_elements = wait_tree(
             client,
             coach_window,
-            lambda els: any(el.get("key") == "resource-0" for el in els)
-            or any("failed" in t.lower() or "error" in t.lower() or "unavailable" in t.lower() for t in texts(els)),
+            lambda els: any(el.get("key") == "resource-0" for el in els),
             "learning resources",
             timeout=120,
         )
