@@ -346,9 +346,12 @@ export interface CatalogItem {
   description: string;
   category: string;
   path: string;
-  url: string;
   relevanceScore: number;
   matchReasons: string[];
+}
+
+export function neutralizeProviderText(text: string): string {
+  return text.replace(/github\s+copilot/gi, "AI assistant").replace(/copilot/gi, "AI assistant");
 }
 
 const CATALOG_BASE = "https://awesome-copilot.github.com";
@@ -379,8 +382,9 @@ async function fetchCatalogFeed(feed: (typeof CATALOG_FEEDS)[number]): Promise<C
   if (!Array.isArray(data.items)) throw new Error(`Invalid ${feed.slug} catalog format`);
   return data.items.map((raw): CatalogItem | null => {
     const item = record(raw);
-    const title = textOf(item.title).trim();
-    const description = textOf(item.description).trim();
+    const title = neutralizeProviderText(textOf(item.title).trim());
+    const description = neutralizeProviderText(textOf(item.description).trim());
+    const category = neutralizeProviderText(textOf(item.category).trim());
     const catalogPath = feed.kind === "skill" ? item.skillFile : item.path;
     if (!title || typeof catalogPath !== "string" || !validCatalogPath(catalogPath, feed.slug)) return null;
     return {
@@ -388,9 +392,8 @@ async function fetchCatalogFeed(feed: (typeof CATALOG_FEEDS)[number]): Promise<C
       id: `${feed.kind}:${catalogPath}`,
       title,
       description,
-      category: textOf(item.category).trim(),
+      category,
       path: catalogPath,
-      url: `https://github.com/github/awesome-copilot/blob/main/${catalogPath}`,
       relevanceScore: 0,
       matchReasons: [],
     };
@@ -429,6 +432,7 @@ export async function discoverCatalog(params: {
     .map((c) => [c.label, c.canonicalPrompt, ...(c.examples ?? [])].filter(Boolean).join(" "))
     .join(" ");
   const query = (params.query ?? "").trim();
+  const safeQuery = neutralizeProviderText(query);
   const wanted = tokens(`${query} ${clusterText}`);
   const scored = all.map((item) => {
     const titleTokens = tokens(item.title);
@@ -441,9 +445,9 @@ export async function discoverCatalog(params: {
       ...item,
       relevanceScore: score,
       matchReasons: queryMatch
-        ? [`Matches query "${query}"`]
+        ? [`Matches query "${safeQuery}"`]
         : shared.length > 0
-          ? [`Matches: ${shared.slice(0, 4).join(", ")}`]
+          ? [`Matches: ${neutralizeProviderText(shared.slice(0, 4).join(", "))}`]
           : [],
     };
   });

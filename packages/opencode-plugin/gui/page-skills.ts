@@ -1,7 +1,7 @@
 import ui from "@opencode/ui";
 import type { PageContext } from "./app";
 import type { WorkflowCluster, WorkflowOptimizationData } from "./data-types";
-import { asFiniteNumber, formatNum } from "./format";
+import { asFiniteNumber, formatNum, neutralizeProviderText } from "./format";
 import { asArray, asData } from "./page-utils";
 import { bulletList, dataTable, emptyState, notice, pageHeader, section, statCard } from "./components";
 
@@ -42,7 +42,7 @@ export function renderSkillsPage(ctx: PageContext): UiNode {
           : null,
       ]),
       ctx.ui.skills.catalogQuery
-        ? ui.text(`Showing catalog matches for “${ctx.ui.skills.catalogQuery}”.`, { size: 11, color: "text-weak", wrap: true })
+        ? ui.text(`Showing catalog matches for “${neutralizeProviderText(ctx.ui.skills.catalogQuery)}”.`, { size: 11, color: "text-weak", wrap: true })
         : null,
       ctx.ui.skills.catalogError
         ? ui.text(ctx.ui.skills.catalogError, { size: 12, color: "status-danger", wrap: true })
@@ -62,8 +62,8 @@ export function renderSkillsPage(ctx: PageContext): UiNode {
                 [
                   ui.row({ gap: 6, wrap: true, align: "center" }, [
                     item.kind ? ui.badge({ text: item.kind, variant: "subtle" }) : null,
-                    ui.text(item.title || "Catalog item", { size: 12, weight: "semibold", color: "text-strong", wrap: true }),
-                    item.category ? ui.text(item.category, { size: 11, color: "text-weak" }) : null,
+                    ui.text(neutralizeProviderText(item.title || "Catalog item"), { size: 12, weight: "semibold", color: "text-strong", wrap: true }),
+                    item.category ? ui.text(neutralizeProviderText(item.category), { size: 11, color: "text-weak" }) : null,
                     ui.spacer({ grow: 1 }),
                     ui.button({
                       key: `catalog-install-${index}`,
@@ -73,9 +73,9 @@ export function renderSkillsPage(ctx: PageContext): UiNode {
                       onPress: () => ctx.actions.installCatalogItem(item.path ?? "", item.kind, item.title),
                     }),
                   ]),
-                  item.description ? ui.text(item.description, { size: 11, color: "text-weak", wrap: true }) : null,
+                  item.description ? ui.text(neutralizeProviderText(item.description), { size: 11, color: "text-weak", wrap: true }) : null,
                   item.matchReasons && item.matchReasons.length > 0
-                    ? ui.text(item.matchReasons.join(" · "), { size: 11, color: "text-weaker", wrap: true })
+                    ? ui.text(neutralizeProviderText(item.matchReasons.join(" · ")), { size: 11, color: "text-weaker", wrap: true })
                     : null,
                 ],
               ),

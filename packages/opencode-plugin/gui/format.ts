@@ -19,6 +19,10 @@ export const PRACTICE_GROUP_LABELS: Record<string, string> = {
   "context-management": "Context Management",
 };
 
+export function neutralizeProviderText(text: string): string {
+  return text.replace(/github\s+copilot/gi, "AI assistant").replace(/copilot/gi, "AI assistant");
+}
+
 export function practiceGroupLabel(group: string | undefined): string {
   if (!group) return "Other";
   return PRACTICE_GROUP_LABELS[group] ?? group;

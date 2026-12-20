@@ -11,6 +11,7 @@ import {
   formatPct,
   linuxKernels,
   localDateString,
+  neutralizeProviderText,
   pctText,
   practiceGroupLabel,
   rangeFromDate,
@@ -63,6 +64,13 @@ describe("percent and trend formatting", () => {
     expect(scoreTone(20)).toBe("status-danger");
     expect(practiceGroupLabel("prompt-quality")).toBe("Prompt Quality");
     expect(practiceGroupLabel("custom")).toBe("custom");
+  });
+
+  it("neutralizes provider-branded wording in displayed text", () => {
+    expect(neutralizeProviderText("Use GitHub Copilot or Copilot Studio")).toBe(
+      "Use AI assistant or AI assistant Studio",
+    );
+    expect(neutralizeProviderText("Edit .github/copilot-instructions.md")).not.toMatch(/copilot/i);
   });
 });
 

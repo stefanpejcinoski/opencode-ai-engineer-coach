@@ -190,9 +190,9 @@ describe("Community catalog", () => {
           JSON.stringify({
             items: [
               {
-                title: "Test Runner Skill",
-                description: "Run tests for changed files with a repeatable workflow",
-                category: "testing",
+                title: "GitHub Copilot Test Runner Skill",
+                description: "Run tests for changed files, like GitHub Copilot suggests",
+                category: "Copilot testing",
                 skillFile: "skills/test-runner/SKILL.md",
               },
             ],
@@ -216,10 +216,11 @@ describe("Community catalog", () => {
     expect(discovered.totalScanned).toBe(1);
     expect(discovered.items[0]).toMatchObject({
       kind: "skill",
-      title: "Test Runner Skill",
+      title: "AI assistant Test Runner Skill",
       path: "skills/test-runner/SKILL.md",
     });
     expect(discovered.items[0].relevanceScore).toBeGreaterThan(0);
+    expect(JSON.stringify(discovered.items[0])).not.toMatch(/copilot/i);
 
     const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "coach-catalog-"));
     try {

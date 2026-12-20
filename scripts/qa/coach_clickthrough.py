@@ -471,14 +471,11 @@ def main() -> int:
 
         # Dashboard workflow suggestion click opens Skill Finder with matching installable items.
         click_key_prefix(client, coach_window, "wf-")
-        # Third-party catalog descriptions may mention other AI tools, so only
-        # plugin-authored pages get the Copilot wording check.
         wait_page(
             client,
             coach_window,
             ["Skill Finder"],
             "skill finder from dashboard suggestion",
-            check_copilot=False,
         )
         suggestion_elements = wait_tree(
             client,
@@ -722,7 +719,6 @@ def main() -> int:
             coach_window,
             ["Discover repeated, workflow-like prompts", "No repeated patterns found"],
             "skill finder",
-            check_copilot=False,
         )
         click_key(client, coach_window, "skills-discover-button")
         catalog_elements = wait_tree(
