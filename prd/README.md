@@ -1,180 +1,198 @@
-# AI Engineer Coach — Product Requirements Document Set
+# AI Engineer Coach — OpenCode Desktop Plugin PRD Set
 
-> **Source analyzed:** [microsoft/ai-engineering-coach](https://github.com/microsoft/ai-engineering-coach)
-> **Snapshot:** commit `f8117e9a53ddbcf09b7ddc4fa079d09b310c32ed` (2026-12-01), package version `0.1.0`
-> **License:** MIT (open-source community effort by Microsoft employees; not an official Microsoft product)
-> **Generated:** 2026-12-19
-> **Purpose:** Recreate the product from product requirements without access to the original source.
+> **Target:** current OpenCode Desktop plugin in this repository (`packages/opencode-plugin`)
+> **Plugin contract:** `1.22` (`@opencode/plugin` / `@opencode/ui`)
+> **Updated:** 2026-12-20
+> **Purpose:** Recreate the current plugin version from product requirements without access to the source.
+> **Upstream origin:** adapted from the AI Engineer Coach analytics/rules core (MIT); see `LICENSE` and `THIRD_PARTY_NOTICES.md`.
+
+This PRD set describes the **current OpenCode Desktop plugin** — not the earlier multi-assistant/editor-extension prototype. Where an upstream feature is not implemented in this version, it is listed under **Deferred / upstream-only** and tracked in `docs/superpowers/specs/2026-12-20-prd-parity-gap-spec.md`.
 
 ---
 
 ## 1. System Overview
 
-**AI Engineer Coach** is a local-first analytics and coaching product for developers who use AI coding assistants. It reads the session logs that AI coding tools already write on the user's machine, parses them into a normalized session/request model, and turns them into an interactive dashboard of activity, output, anti-pattern findings, context-health analysis, and progress gamification.
+**AI Engineer Coach** is a local-first analytics, coaching, and rule-engine plugin for **OpenCode Desktop**. It reads local OpenCode session data, runs the bundled TypeScript analytics/rules core in-process, and renders native reports, practice scores, findings, rules, and recommendations in OpenCode's plugin UI. Session data is opened read-only; telemetry is zero; model and network calls happen only after explicit user action.
 
-The primary distribution is a **VS Code extension** (contributed activity-bar view, a main webview panel titled "AI Engineer Coach", a chat participant `@aicoach`, 13 language-model tools, and Command Palette commands). The exact same dashboard bundle also runs as a **canvas** inside the GitHub Copilot app, served from a loopback HTTP server, with language-model-dependent features hidden or read-only.
-
-The product is organized around a continuous improvement loop:
+The product follows a continuous improvement loop:
 
 | Area | Question it answers |
 |---|---|
 | **Observe** | What did I do, when, in which sessions, and how much did my agents work autonomously? |
-| **Measure** | How much code did AI produce, when do I work, and how curious/investigative am I? |
-| **Improve** | What habits are holding me back, and how do I configure context and reusable skills better? |
-| **Level Up** | How do I practice, progress, and share what I have learned? |
+| **Measure** | How much code did AI produce, how much context/token budget did I use, when do I work, and how curious/investigative am I? |
+| **Improve** | What habits are holding me back, and how do I configure rules, context, and reusable skills better? |
+| **Level Up** | How do I practice, progress, analyze my SDLC, and share what I learned? |
 
-Three product invariants shape every requirement:
+Three invariants shape every requirement:
 
-1. **Local and read-only** — parsing and analytics run entirely on the user's machine; session logs are never modified; there is zero proactive telemetry.
-2. **No data leaves the machine by default** — network calls and LLM calls happen only for explicitly invoked features (AI rule drafting, skill finder/catalog, learning content, context-file review, "Why?" explanations, SDLC GitHub lookups, community avatars), and raw session content is scrubbed before reaching the language model.
-3. **Extensible detection** — anti-pattern rules and metrics are markdown + YAML + a small pipeline DSL, editable in-app, live-testable against local data, and layered (built-in / personal / project) behind an explicit trust gate.
+1. **Local and read-only** — parsing/analysis run locally; session logs are never modified; no telemetry; no background network/LLM calls.
+2. **Explicit network/LLM only** — model calls and community catalog fetches happen only on button/action; outgoing model prompts are secret-redacted; external links require validated HTTPS URLs.
+3. **Extensible, trusted detection** — 45 built-in rules + 10 metrics in markdown + YAML + a small pipeline DSL, editable in-app with live test, layered personal/project rules and metrics behind an explicit approval / rejection / revocation trust gate.
 
 ### 1.1 Primary Users
 
-- Individual developers using Copilot, Claude Code, Codex, OpenCode, or GitHub Copilot CLI/App who want to improve how they work with AI.
-- Team leads/engineers evaluating tool usage and context engineering practices locally (no team server or account system).
-- Rule authors who want to add or tune detection logic without recompiling the extension.
+- OpenCode Desktop users who want local analytics and coaching from their own OpenCode sessions.
+- Developers who want to inspect/tune detection rules and context quality without a server or account.
+- Rule authors writing markdown + DSL rules safely against local data.
 
-### 1.2 Supported AI Coding Tools ("harnesses")
+### 1.2 Supported Data Sources
 
-| Harness display name(s) | Default data source |
-|---|---|
-| Local Agent (VS Code) / Local Agent (Insiders) | `workspaceStorage/` chat session logs under VS Code / VS Code Insiders user data |
-| Local Agent (Server) / Local Agent (Server Insiders) | `~/.vscode-server/data/User/workspaceStorage/` (or insiders variant) |
-| GitHub Copilot for Xcode | `~/.config/github-copilot/xcode/` SQLite (requires `sqlite3`) |
-| Claude (Claude Code) | `~/.claude/projects/` |
-| Codex | `~/.codex/sessions/` |
-| OpenCode | `~/.local/share/opencode/` |
-| GitHub Copilot CLI | `~/.copilot/session-state/` and `~/.copilot/history-session-state/` |
-| GitHub Copilot App | Same event-log format as Copilot CLI, distinguished by `workspace.yaml` / session markers |
+The current plugin is **OpenCode-only**:
 
-Exact paths per OS, formats, extracted fields, and limitations are in [appendix/data-sources-and-parsers.md](./appendix/data-sources-and-parsers.md).
+- OpenCode SQLite V2 schema: `session_v2` / `session_message` / `session_part` under `~/.local/share/opencode` (and OS equivalents).
+- Legacy OpenCode SQLite schema: `session` / `message` / `part`.
+- Legacy OpenCode JSON storage: `storage/{session/global,message,part}`.
+
+No other assistant parsers or multi-assistant selector/comparison UI exist in this version. The analytics core internally tags sessions as OpenCode for rule/DSL compatibility.
 
 ---
 
-## 2. Module Overview
+## 2. Package and Plugin Surfaces
+
+One TypeScript package, `packages/opencode-plugin`, exposes three OpenCode plugin parts:
+
+| Export | Path | Responsibility |
+|---|---|---|
+| `.` | `src/index.ts` | Server plugin: in-process `CoachService`/`Analyzer`, sync, RPC handlers, tools, agent, slash commands, model helper |
+| `./rpc` | `src/rpc.ts` | Shared typed RPC contract (`ai-engineer-coach`) |
+| `./gui-experimental` | `gui/plugin.toml` | Native OpenCode Desktop window half: panel, detached window, titlebar item, commands, filters, all pages, native host services |
+
+Plugin manifest (`gui/plugin.toml`):
+
+- `id = "ai-engineer-coach"`, `name = "AI Engineer Coach"`, `version = "0.1.0"`
+- `contract = "1.22"`, `entry = "init.ts"`
+- `capabilities = ["server-rpc", "windows"]`
+
+Runtime behavior:
+
+- No build step: OpenCode loads TypeScript server and GUI parts directly.
+- No Rust sidecar, native binary, webview, or canvas-host server.
+- Native window half checks `Server.IsLocal()`: remote servers show a blocking local-only notice and do not display/parse session data.
+- Titlebar item (`graduation-cap` icon) and command/slash `/coach` open the session side panel when a session is routed, otherwise the detached `AI Engineer Coach` dashboard window (`AI Engineer Coach: Open dashboard` / `Open dashboard window`).
+- The shell and pages use only `ui.*` native nodes, declarative `ui.canvas` helpers, and OpenCode host services (`Server`, `Layout`, `Windows`, `Sessions`, `System`, optional `Store`, `Dialog`, `Toast`).
+
+---
+
+## 3. Module Overview
 
 | Module | Surfaces | Core functionality |
 |---|---|---|
-| **Observe** | Dashboard, Timeline, Coding Moments | Practice score summary, daily activity and breakdowns, autonomy/delegation timeline with session families, screenshot gallery from sessions |
-| **Measure** | Output, Burndown (disabled), Patterns, Curiosity | AI code output (gross/net LoC) by language/workspace/model/harness, work-hours heatmap/calendar/project overview, inquiry classification and investigation sources |
-| **GitHub App** (conditional) | Productivity, Issue credits | Project-session delivery funnel, PR merge conversion, 7-day merge trend, rough per-issue AI usage estimates from local Copilot app SQLite data |
-| **Improve** | Anti-Patterns, Rule Editor, Rule Playground, Data Explorer, Skill Finder, Context Health | 45 editable built-in markdown rules across four scored practice groups plus native Context Management checks (and Curiosity checks in Prompt Quality); scores/findings/examples; markdown+DSL rule authoring with live test and AI drafting; DSL REPL; field distributions; repeated-prompt/community-skill discovery; context quality/management/prompt cache/token types |
-| **Level Up** | Learning Center, Achievements, Agentic SDLC, Share | Personalized quizzes and code-comparison rounds, XP/tier achievements, SDLC work-type/MCP/repo/GitHub analysis, shareable stat card and summary export |
-| **Platform surfaces** | App shell + loading, Chat participant, Language-model tools, Commands/settings/What's New, Canvas host, Summary export | Activation, sync progress, global filters and navigation, `@aicoach` agentic chat, 13 LM tools, commands/config, Copilot app canvas host, Markdown/JSON export |
+| **Observe** | Dashboard, Timeline, Coding Moments | Practice scores/trends/findings, daily activity, session/family tables, image moments/stories/quality flags |
+| **Measure** | Output (Code Output, Token Usage, Burndown), Patterns, Curiosity | AI vs user LoC, token usage/credits/coverage, monthly budget burndown, work-hours heatmap/calendar/projects, inquiry/source/language/sequence analysis |
+| **Improve** | Anti-Patterns, Rules, Rule Playground, Data Explorer, Skill Finder, Context Health | Scored findings, markdown+DSL rule editing/live test/explain/thresholds/trust/coverage, DSL REPL, field explorer, workflow clusters + community catalog install, context quality/management/cache/token-types |
+| **Level Up** | Learning, Achievements, Agentic SDLC, Share | Local focus tips + on-demand quiz/resources + clickable links, XP achievements, SDLC work types/MCP/repo scan/insights, summary copy + PNG card export |
+| **Coaching surface** | `coach` agent, `coach_*` tools, slash commands | 12 read-only redacted tools, 3 commands, agent prompt |
+| **Platform** | Native shell, preferences/trust, CI/QA | OpenCode-native host, workspace/date filters, Sync, persisted view prefs, rule trust/settings files, tests and click-through QA |
 
 ---
 
-## 3. Page and Surface Inventory
+## 4. Page and Surface Inventory
 
-| # | Surface | Route key / trigger | Module | PRD |
+| # | Surface | Entry | Status/Notes | PRD |
 |---|---|---|---|---|
-| 01 | Dashboard | `dashboard` (default page) | Observe | [pages/01-dashboard.md](./pages/01-dashboard.md) |
-| 02 | Timeline | `timeline` (`#view=day\|week\|range\|families`) | Observe | [pages/02-timeline.md](./pages/02-timeline.md) |
-| 03 | Coding Moments | `image-gallery` | Observe | [pages/03-coding-moments.md](./pages/03-coding-moments.md) |
-| 04 | Output | `output` | Measure | [pages/04-output.md](./pages/04-output.md) |
-| 05 | Burndown | `burndown` (feature-flag disabled) | Measure | [pages/05-burndown.md](./pages/05-burndown.md) |
-| 06 | Patterns | `patterns` | Measure | [pages/06-patterns.md](./pages/06-patterns.md) |
-| 07 | Curiosity | `curiosity` (also `?page=curiosity` start) | Measure | [pages/07-curiosity.md](./pages/07-curiosity.md) |
-| 08 | GitHub App Productivity | `github-app` (conditional) | GitHub App | [pages/08-github-app-productivity.md](./pages/08-github-app-productivity.md) |
-| 09 | GitHub App Issue Credits | `github-app-issue-credits` (conditional) | GitHub App | [pages/09-github-app-issue-credits.md](./pages/09-github-app-issue-credits.md) |
-| 10 | Anti-Patterns | `anti-patterns` (alias `rule-editor`) | Improve | [pages/10-anti-patterns.md](./pages/10-anti-patterns.md) |
-| 11 | Rule Editor | Rules tab inside Anti-Patterns | Improve | [pages/11-rule-editor.md](./pages/11-rule-editor.md) |
-| 12 | Rule Playground | `rule-playground` | Improve | [pages/12-rule-playground.md](./pages/12-rule-playground.md) |
-| 13 | Data Explorer | `data-explorer` | Improve | [pages/13-data-explorer.md](./pages/13-data-explorer.md) |
-| 14 | Skill Finder | `skills` (LLM-only) | Improve | [pages/14-skill-finder.md](./pages/14-skill-finder.md) |
-| 15 | Context Health | `config-health` (4 tabs) | Improve | [pages/15-context-health.md](./pages/15-context-health.md) |
-| 16 | Learning Center | `level-up` → Learning tab (LLM-only) | Level Up | [pages/16-learning-center.md](./pages/16-learning-center.md) |
-| 17 | Achievements | `level-up` → Achievements tab | Level Up | [pages/17-achievements.md](./pages/17-achievements.md) |
-| 18 | Agentic SDLC | `level-up` → SDLC tab | Level Up | [pages/18-agentic-sdlc.md](./pages/18-agentic-sdlc.md) |
-| 19 | Share | `level-up` → Share tab | Level Up | [pages/19-share.md](./pages/19-share.md) |
-| 20 | App shell, loading, navigation, filters | all pages; sidebar view `aiEngineerCoach.welcome` | Platform | [pages/20-app-shell-loading-and-navigation.md](./pages/20-app-shell-loading-and-navigation.md) |
-| 21 | Chat participant | `@aicoach` (`aiEngineerCoach.aicoach`) | Chat | [pages/21-chat-participant.md](./pages/21-chat-participant.md) |
-| 22 | Language-model tools | 13 `aiEngineerCoach_*` tools | Chat/Tools | [pages/22-language-model-tools.md](./pages/22-language-model-tools.md) |
-| 23 | Commands, settings, What's New | 5 contributed commands (+ hidden `showOutput`) + 1 setting | Platform | [pages/23-commands-settings-and-whats-new.md](./pages/23-commands-settings-and-whats-new.md) |
-| 24 | Canvas host (GitHub Copilot app) | `apm` canvas `dashboard` | Platform | [pages/24-canvas-host.md](./pages/24-canvas-host.md) |
-| 25 | Summary export | Share button + `aiEngineerCoach.exportSummary` | Level Up/Platform | [pages/25-summary-export.md](./pages/25-summary-export.md) |
-
-**Routed but not linked in the shipped sidebar:** `rule-playground` (Rule Playground) and `data-explorer` (Data Explorer) are implemented routes in `app.ts` and appear in the E2E harness navigation, but `dashboard-shell.ts` contains no nav items and no page contains links to them (the Data Explorer's "Open in Playground" button looks for a `[data-page="rule-playground"]` element that does not exist in the shipped shell). See [appendix/page-relationships.md](./appendix/page-relationships.md).
-
-**Unrouted / legacy UI modules:** `src/webview/page-insights.ts` and `src/webview/page-workflows.ts` exist but are not routed in `app.ts`; their backing analyzers are exposed through the `aiEngineerCoach_insights` and `aiEngineerCoach_workflows` chat tools. `src/webview/page-rule-editor.ts` is a legacy implementation superseded by the Rules tab in `page-antipatterns.ts`. `src/webview/vibe-roles.ts` is unrouted/unimported and ignored by knip; it has no product surface. See [appendix/architecture-and-build.md](./appendix/architecture-and-build.md) and [appendix/test-and-quality.md](./appendix/test-and-quality.md).
+| 01 | Dashboard | `dashboard` (default) | Implemented: stats, 4 practice cards, findings table, recommendations, daily activity, breakdowns, workflow suggestions, work-life balance | [pages/01-dashboard.md](./pages/01-dashboard.md) |
+| 02 | Timeline | `timeline` | Implemented: totals/callouts, families/sessions tables, by-day/by-week tables (native lane view is deferred) | [pages/02-timeline.md](./pages/02-timeline.md) |
+| 03 | Coding Moments | `moments` | Implemented: image moment summary/stories/moments/quality flags; preview image payloads are deferred | [pages/03-coding-moments.md](./pages/03-coding-moments.md) |
+| 04 | Output | `output` | Implemented: Code Output + Token Usage tabs | [pages/04-output.md](./pages/04-output.md) |
+| 05 | Burndown | Output → Burndown tab | Implemented inside Output (no separate route): monthly budget, cumulative/projected/budget chart, warnings, coverage | [pages/05-burndown.md](./pages/05-burndown.md) |
+| 06 | Patterns | `patterns` | Implemented: work-hours heatmap, hourly charts, calendar/streak cards + day table, project table | [pages/06-patterns.md](./pages/06-patterns.md) |
+| 07 | Curiosity | `curiosity` | Implemented: summary/balance cards, investigation/language/follow-up/repeated tables, coverage | [pages/07-curiosity.md](./pages/07-curiosity.md) |
+| 08 | App Productivity | — | Intentionally omitted (OpenCode-only; local app DB not parsed; no page/RPC) | [pages/08-github-app-productivity.md](./pages/08-github-app-productivity.md) |
+| 09 | App Issue Credits | — | Intentionally omitted (same) | [pages/09-github-app-issue-credits.md](./pages/09-github-app-issue-credits.md) |
+| 10 | Anti-Patterns | `anti-patterns` | Implemented: severity/occurrence cards, collapsed findings with examples, failed-rule warning | [pages/10-anti-patterns.md](./pages/10-anti-patterns.md) |
+| 11 | Rules | `rules` | Implemented as own sidebar page: search, NL draft, source editor, test, save, explain, threshold sliders, trust approvals/rejections/revocations, coverage heatmap | [pages/11-rule-editor.md](./pages/11-rule-editor.md) |
+| 12 | Rule Playground | `playground` | Implemented: expression run, NL compile, reference panels, save compiled rule | [pages/12-rule-playground.md](./pages/12-rule-playground.md) |
+| 13 | Data Explorer | `explorer` | Implemented: request/session fields, fill rate, distributions/charts; Open in Playground | [pages/13-data-explorer.md](./pages/13-data-explorer.md) |
+| 14 | Skill Finder | `skills` | Implemented: workflow clusters, on-demand community catalog discover/install (and clickable dashboard suggestion → filtered matches) | [pages/14-skill-finder.md](./pages/14-skill-finder.md) |
+| 15 | Context Health | `context-health` | Implemented 4 tabs: Context Quality (+ AI review), Context Management (+ workspace session drilldown), Prompt Cache, Token Types | [pages/15-context-health.md](./pages/15-context-health.md) |
+| 16 | Learning Center | `level-up` → Learning | Implemented: focus tips, quiz/resources with LLM + local fallback, clickable resource cards | [pages/16-learning-center.md](./pages/16-learning-center.md) |
+| 17 | Achievements | `level-up` → Achievements | Implemented: 14 achievement definitions, progress/XP cards | [pages/17-achievements.md](./pages/17-achievements.md) |
+| 18 | Agentic SDLC | `level-up` → Agentic SDLC | Implemented: simplified score, work-type chart/table, workflow/MCP/repository tables, SDLC insights | [pages/18-agentic-sdlc.md](./pages/18-agentic-sdlc.md) |
+| 19 | Share | `level-up` → Share | Implemented: stats card, copy summary, PNG export to Downloads | [pages/19-share.md](./pages/19-share.md) |
+| 20 | App shell/navigation/filters | all pages | Native shell, header filters (workspace + 7d/30d/90d/All), Sync, persisted prefs, loading/error/retry | [pages/20-app-shell-loading-and-navigation.md](./pages/20-app-shell-loading-and-navigation.md) |
+| 21 | Coach agent / commands | `coach` agent, `/coach-*` | OpenCode-native replacement for chat participant | [pages/21-chat-participant.md](./pages/21-chat-participant.md) |
+| 22 | Language-model tools | 12 `coach_*` tools | Read-only redacted tools; `credits` enabled; timeline names masked | [pages/22-language-model-tools.md](./pages/22-language-model-tools.md) |
+| 23 | Commands/settings/persistence | titlebar, commands, files | Titlebar/commands/Store prefs + `~/.ai-engineer-coach` files | [pages/23-commands-settings-and-whats-new.md](./pages/23-commands-settings-and-whats-new.md) |
+| 24 | Native GUI host | OpenCode Desktop 1.22 | Panel, window, titlebar, commands; no canvas host/webview | [pages/24-canvas-host.md](./pages/24-canvas-host.md) |
+| 25 | Summary export | RPC `getSummaryExport` | Backend Markdown/JSON report implemented; Share GUI export button/file picker deferred | [pages/25-summary-export.md](./pages/25-summary-export.md) |
 
 ---
 
-## 4. Platforms and Hosts
+## 5. Platforms, Installation, and Compatibility
 
-| Host | What it provides | Key constraints |
-|---|---|---|
-| **VS Code extension** (`ai-engineer-coach`, engines.vscode `^1.125.0`, extension ID `aiEngineerCoach.*`) | Dashboard webview panel, activity-bar sidebar view, commands, chat participant, language-model tools, output channel | Full feature set; AI features depend on GitHub Copilot Auto model availability (`vscode.lm`) and are hidden/disabled without it; project-layer rules require Workspace Trust plus explicit approval |
-| **GitHub Copilot app canvas** (`.apm/extensions/ai-engineer-coach/`) | Same dashboard bundle via loopback HTTP + SSE shim; setup card + build detection | No VS Code language model: `llm=false` so Skill Finder, Level Up, context review are hidden/read-only; requires Node 22/24 on PATH and built `dist/`; two-minute analytics limit; Ollama-free, local-only data path |
-| **VS Code Chat** (`@aicoach`) | Conversational coaching via an agentic tool loop over the 13 LM tools | Requires dashboard data to be loaded once in the sidebar; question + tool results go to the selected chat model; tools return scrubbed JSON |
-| **VS Code Language Model Tools** | 13 `aiEngineerCoach_*` tools callable by Copilot Chat/agents | Return redacted JSON text; `credits` tool gated by `FF_TOKEN_REPORTING_ENABLED`; timeline tool always masks session/repository names |
+- **Host:** OpenCode Desktop with native GUI plugin support (`@opencode/plugin` / `@opencode/ui` contract `1.22`), Node.js ≥ 22.
+- **Install:** `opencode plugin add 'github:stefanpejcinoski/opencode-ai-engineer-coach#main::path:packages/opencode-plugin'` or add the absolute plugin path to `plugins` in `opencode.json(c)`; approve `server-rpc` and `windows` in Settings → Extensions → Plugins.
+- **No build step:** OpenCode loads `src/index.ts`, `src/rpc.ts`, and `gui/plugin.toml` + TS GUI files directly.
+- **Reload semantics:** generated code/plugin updates require reload/restart; server module may stay on previously loaded code until server restart.
+- **Remote servers:** `Server.IsLocal()` false renders a local-only notice and blocks analysis/RPC usage.
 
 ---
 
-## 5. Global Notes
+## 6. Global Notes
 
-### 5.1 Global Filters and Time Ranges
+### 6.1 Filters, Sync, and View State
 
-- The sidebar (inside the dashboard shell) exposes **Workspace** (`Current` / `All` toggle plus a searchable combobox with Recent/All Workspaces sections, capped at 100 rendered items with a "keep typing" hint, scoped by selected harness) and **Harness** (`All Harnesses` plus detected harness names).
-- Changing the workspace or harness filter re-renders the current page and refreshes sidebar badges. Selecting a harness that doesn't contain the selected workspace resets the workspace to All. Selecting "Current" selects the VS Code workspace matched by name among workspaces, when found.
-- Individual pages add their own **date range** controls (e.g., 7d/4w/3mo/6mo/All, or day/week/range for Timeline, or range availability lists for context tabs) and page-specific filters (language, project, search, etc.). Date filters use `fromDate`/`toDate` ISO dates (`YYYY-MM-DD`).
-- Harness data is **never pooled** where harnesses log different fields (Context Composition, Prompt Cache, Token Types): each harness is shown separately with "Not reported" rather than estimated or zeroed.
+- Header global filters: Workspace select (`All workspaces` + workspaces from `getWorkspaces`) and date range segmented control (`7d`, `30d`, `90d`, `All`; default `30d`). Wire filters send `fromDate` computed from local date; `workspaceId` when selected.
+- Changing workspace/range clears cached pages and reloads the current page; `Sync` re-syncs source data and reloads.
+- Per-page cache key: `${page}|${range}|${workspaceId}`; shell caches page states until filter change/refresh.
+- Persisted GUI preferences via host `Store` (`ai-engineer-coach.preferences.v1`): active page, context/level/output tab selections. Falls back safely when `Store` is unavailable.
+- Tool output/state only reads loaded analyzer after sync; running tools before Sync returns the no-data message.
 
-### 5.2 Permission, Security, and Trust Model
+### 6.2 Native UI and Visual Rules
 
-- **Read-only** access to all session logs and attachments; cache files are written only under the user's cache directory (`~/.copilot-analytics-cache/`).
-- **No telemetry** and **no network calls** in parsing/analysis paths. LLM calls go through the VS Code language-model API only on explicit user action. Network calls are limited to community catalog feeds, GitHub API lookups (with user auth for SDLC), and GitHub avatars on the issue-credits page.
-- **Webview hardening:** strict CSP with nonce, Trusted Types, local resource roots restricted to `dist/`, no remote scripts; external links opened only for validated HTTPS URLs.
-- **Local rule trust gate:** built-in rules are trusted; personal (`~/.ai-engineer-coach/rules/`) and project (`<workspace>/.ai-engineer-coach/rules/`) rule/metric markdown files are subject to TOFU approval by content hash. Pending files block rule loading and prompt a modal + multi-select QuickPick; edits revoke approval; workspace trust is required for the project layer; untrusted workspaces skip project rules/metrics. Local rules execute DSL expressions only (no arbitrary code).
-- **PII/secret scrubbing:** session/repository/model names can be masked on Timeline; timeline prompt text is re-read from disk on demand and scrubbed (secrets → `[secret]`, links/emails/home paths/names redacted); the Timeline LM tool always masks names; LM tool output is passed through `redactSecrets` at a single egress point.
-- **Image safety:** only local regular files; remote URLs/network shares never fetched; SVG not rendered; 10 MB/image and 4 images/turn limits; special files rejected; filesystem-root workspaces rejected.
+- Pages use `ui.col/row/frame/text/button/field/tabs/collapsible/table/chart/progressBar` and semantic color tokens.
+- Sections and headers do **not** use `grow` in vertical stacks; page roots may grow to fill viewport; test snapshots include full-screen spacing.
+- `ui.chart` supports line/bar/sparkline; bar plots only its first series and has no axis formatter. Token/LoC charts scale values via `gui/native-visuals.ts` (`chartScale`/`scaleChartValue`, K/M/B) with units in titles/legend.
+- Ring/sparkline native canvas shape helpers exist in `gui/native-visuals.ts`; custom canvas visuals are paired with tables/text fallbacks.
+- Standard states: shell/page loading indicator, inline error with Retry, empty-state copy, disabled/loading buttons for async actions.
+- External links (`openExternal`): only trimmed `https://` URLs without control characters or credentials (`@` in authority); opened via host `System.OpenExternal`.
 
-### 5.3 Feature Flags and Capability Gating
+### 6.3 Privacy, Security, and Trust
 
-| Gate | Effect |
+- Read-only OpenCode data; no telemetry; no background network calls.
+- Model calls use OpenCode's configured model through `ctx.experimental.generate.text`; `generateCoachText` redacts secrets in prompts before egress. LLM capability probed at server setup (`getCapabilities`); unavailable model paths disable AI buttons or return explicit errors/local fallbacks.
+- Skill Finder catalog fetch/install only on explicit action from public community feeds; displayed item text is provider-neutralized; installs validate relative path, https GitHub raw source, 1 MB content cap, and write only under `~/.config/opencode/{skills,agents,instructions}` with path traversal checks.
+- Rule trust: built-in rules/metrics trusted; personal (`~/.ai-engineer-coach/rules|metrics`) and project (`<workspace>/.ai-engineer-coach/rules|metrics`) files require SHA-256 TOFU approval stored in `~/.ai-engineer-coach/rule-trust.json`. Pending files block loading; edits produce new hash and re-enter pending; rejections persist by canonical path+hash across sync; approvals can be revoked via `revokeRuleFile`; rejected/applied metric files follow same gate. Project-layer trust requires explicit workspace opt-in in later hardening slice (current code scans configured session workspace roots).
+- LLM model-supplied content is wrapped with untrusted-output guard in prompts; LM tool output passes through `redactSecrets`; timeline tool always masks session/repo names.
+- Image safety (core): local regular files only, no remote URLs/network shares/SVG, 10 MB/image, 4 images/turn, trusted roots/path checks.
+- Local files written: rules/metrics, trust JSON, settings JSON, Downloads PNG export, catalog installs.
+
+### 6.4 Analytics/Core and Feature Flags
+
+- Core `Analyzer` runs in-process over parsed sessions; `FF_TOKEN_REPORTING_ENABLED = true` enables `coach_credits` and token reporting UI; `TOKEN_DATA_AVAILABLE_FROM = '2026-04-01'` constant exists.
+- 45 built-in rules + 10 metrics with pipeline DSL (`scan`, `match`, `aggregate`, `check`), markdown parsing, templates, inline `# Tests`, coverage evaluation, and rule thresholds.
+- Practice groups scored: prompt-quality, session-hygiene, code-review, tool-mastery (plus context-management findings merged into anti-patterns in backend/UI where produced).
+- Token Usage/Burndown are local estimates from session token records, not billing-grade, with explicit approximation notices.
+- Context Health: quality, agentic readiness, context management, prompt cache, token types, AI context review; `getWorkspaceContextSessions` returns real session drilldown data.
+- SDLC: work-type counts from requests, simplified score (`code review`, `test`, `docs`, `config`, diversity, cluster bonuses), MCP server tool-call analysis, read-only repo scan, embedded insights.
+- Neutral provider wording: server catalog + GUI rendering ignore/neutralize provider-branded strings; no assistant/harness selection or per-assistant breakdowns in user-facing UI/RPC/tools.
+
+---
+
+## 7. Recreation Order (from scratch)
+
+1. **Package + host scaffold:** `package.json` exports/files, `gui/plugin.toml`, server plugin + RPC register, GUI panel/window/titlebar/commands, `Server.IsLocal()` guard.
+2. **Parser/model + core:** OpenCode data discovery, SQLite V2/legacy + legacy JSON parsers, normalized `Session`/`SessionRequest`, edit/token/image extraction, analyzer modules, 45 rules/10 metrics, DSL, summary export.
+3. **Service + RPC + trust/storage:** `CoachService` sync/filter validation, all RPC methods, trust store + approvals/rejections/revocations + metric loaders, settings/token budget, catalog/install, LLM helper + redaction, share PNG encoder.
+4. **Tools/agent/commands:** 12 `coach_*` tools, `coach` agent, `/coach-summary|improve|flow`, redaction/privacy.
+5. **GUI shell:** shell controller cache/race guards, header filters/Sync, sidebar nav, host adapter (`Store`/`Dialog`/`Toast`/`System`), loading/error/empty primitives, formatting/native visual helpers.
+6. **Pages:** implement in module order — Dashboard/Timeline/Coding Moments, Output+Token+Burndown/Patterns/Curiosity, Anti-Patterns/Rules/Playground/Explorer/Skill Finder/Context Health, Level Up tabs — each with exact RPC/data mapping in its page PRD.
+7. **Verification:** unit tests for core/service/RPC/trust/catalog/LLM/GUI controllers/pages/visual helpers; mock-data GUI e2e covering every graph/action; seeded/real Desktop click-through; CI workflow.
+
+---
+
+## 8. Document Map
+
+| Document | Contents |
 |---|---|
-| `FF_TOKEN_REPORTING_ENABLED = false` | Hides Burndown/Token Usage UI, redirects `burndown` route to `dashboard`, returns "Token reporting is temporarily disabled" for token-reporting RPCs, and makes the `credits` LM tool return a fixed notice instead of data |
-| `llmAvailable()` (`host.llm` capability) | Hides/restricts Skill Finder (`skills`) and Level Up (`level-up`) navigation (routes redirect to Dashboard when navigating directly); greys out AI-only controls across pages using `llm-only`/`llm-unavailable`; host pushes capability changes on `vscode.lm.onDidChangeChatModels` |
-| GitHub Copilot app installed / readable (SQLite) | Controls visibility of the **GitHub App** nav group (Productivity, Issue credits); absent → hidden; unavailable → hidden nav or unavailable empty state depending on snapshot status |
-| Workspace Trust + rule trust | Project-layer rules/metrics load only in trusted workspaces and after per-file approval |
-| Host `canvas` vs `vscode` | Canvas shows read-only notice text for LLM features ("Open in VS Code with the local Copilot agent to use this.") vs VS Code's "Sign in to GitHub Copilot in VS Code to use this." |
+| [pages/01-dashboard.md](./pages/01-dashboard.md) … [pages/25-summary-export.md](./pages/25-summary-export.md) | Page/surface PRDs updated to current plugin behavior |
+| [appendix/api-inventory.md](./appendix/api-inventory.md) | Current RPC contract, server handlers, tools/commands, host contributions, network/local files |
+| [appendix/data-sources-and-parsers.md](./appendix/data-sources-and-parsers.md) | OpenCode V2/legacy SQLite + JSON formats, normalized fields, limits/scrubbing |
+| [appendix/analytics-models.md](./appendix/analytics-models.md) | Metric/formula/surfacing definitions for current analyzers |
+| [appendix/rule-dsl-and-rules.md](./appendix/rule-dsl-and-rules.md) | Rule/metric markdown + DSL, trust model, 45 built-in rules/10 metrics |
+| [appendix/enum-dictionary.md](./appendix/enum-dictionary.md) | Current enums/tokens/constants/statuses |
+| [appendix/page-relationships.md](./appendix/page-relationships.md) | Navigation, links/cross-page actions, shared state/filter coupling |
+| [appendix/architecture-and-build.md](./appendix/architecture-and-build.md) | Package/module map, runtime/state/privacy, dev/test/CI/packaging |
+| [appendix/test-and-quality.md](./appendix/test-and-quality.md) | Test suites, fixtures, mock/e2e/QA coverage, manual checklist |
 
-### 5.4 Common Interaction Patterns
-
-- The dashboard opens on a **loading screen** until parsing and initial analysis finish; cached sessions appear first, and a 0.4 s+ load shows a short "ready" summary before the page renders.
-- All pages are rendered client-side in a single webview; navigation is by `data-page` links handled in `app.ts`, with optional `data-nav-hint` to open a specific tab/group (e.g., score card → Anti-Patterns group; Timeline session → Context Health › Prompt Cache).
-- Standard states expected on every page: loading spinner, empty state with explanatory copy, RPC error surfaced via `withErrorBoundary` or an inline error message, and "Not reported by this harness" where a harness lacks data.
-- Charts use Chart.js (bar, line, doughnut, radar, treemap via `chartjs-chart-treemap`) with VS Code theme color variables; keyboard-focusable controls and ARIA labels are present in custom widgets (calendar, timeline lanes, tables).
-- Destructive/ephemeral UI state persists in `vscode.setState` where noted per page; host-persistent settings use `context.globalState` keys (e.g., `modelBudgets`, rule approvals).
-
-### 5.5 Documentation Map (Appendices)
-
-| Appendix | Contents |
-|---|---|
-| [appendix/enum-dictionary.md](./appendix/enum-dictionary.md) | Every enum/union/constant/literal value with meanings, thresholds, model rates/costs |
-| [appendix/api-inventory.md](./appendix/api-inventory.md) | Complete host RPC + extension method map, message protocol, VS Code contributions, LM tools, network endpoints, file-system I/O, canvas HTTP routes |
-| [appendix/page-relationships.md](./appendix/page-relationships.md) | Navigation map, cross-page links/hints, shared state and filters, data coupling |
-| [appendix/data-sources-and-parsers.md](./appendix/data-sources-and-parsers.md) | Per-harness log locations/formats/fields/limitations, cache/worker design, scrubbing/redaction, image extraction |
-| [appendix/rule-dsl-and-rules.md](./appendix/rule-dsl-and-rules.md) | Rule file anatomy, DSL grammar/fields/functions, metric primitives, trust flow, rule engine/scoring, all 45 built-in rules and 10 metrics |
-| [appendix/analytics-models.md](./appendix/analytics-models.md) | Exact metric definitions, formulas, thresholds, sampling, caveats, and surfacing for every analyzer |
-| [appendix/architecture-and-build.md](./appendix/architecture-and-build.md) | Repository/module map, runtime architecture, workers/cache, state, security, build/package/CI/docs, dependencies, limits |
-| [appendix/test-and-quality.md](./appendix/test-and-quality.md) | Test suites, CI gates, feature-to-test mapping, PRD quality-checklist validation, gaps/orphan modules |
-
----
-
-## 6. Suggested Recreation Order (Scoping Guide)
-
-| Phase | Scope | Why first |
-|---|---|---|
-| **P0 — Core loop** | Parsers for at least VS Code + one external harness, cache/worker pipeline, normalized session model, webview shell + loading/navigation + filters, Dashboard, Output, Patterns, Anti-Patterns with built-in rule engine, Data Explorer | Proves the read-only local analytics pipeline and the primary value loop |
-| **P1 — Coaching depth** | Rule Editor + trust gate + Playground, Context Health (Quality/Management/Prompt Cache/Token Types), Timeline, Curiosity, Skill Finder (LLM), Coding Moments | Delivers the differentiation: editable detection, context/cache coaching, autonomy visibility |
-| **P2 — Engagement + platform** | Level Up (Learning, Achievements, SDLC, Share), Summary export, Chat participant + 13 LM tools, GitHub App pages, Burndown when billing data is validated, Canvas host, What's New/build stamp | Completes the product and alternate hosts |
-
----
-
-## 7. PRD Quality Gates
-
-Every page PRD follows the code-to-prd template: overview, layout/regions, controls/fields, data displayed, interactions (trigger/behavior/success/failure), API/data dependencies, page relationships, business rules/edge cases, and a recreation checklist. Appendices cover enums, APIs, data sources, rule DSL, analytics formulas, architecture, and tests. Validation status and known gaps are tracked in [appendix/test-and-quality.md](./appendix/test-and-quality.md).
-
-**Uncertainty convention:** items that could not be determined from the source snapshot are marked `[TBC]` with what was observed; when repository docs and source code disagree, the PRDs follow the source code and note the discrepancy.
+Deferred/upstream-only features and their future spec are tracked in `docs/superpowers/specs/2026-12-20-prd-parity-gap-spec.md`; native implementation design is in `docs/superpowers/specs/2026-12-20-native-gap-implementation-design.md`.

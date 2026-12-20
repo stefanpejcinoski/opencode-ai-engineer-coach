@@ -1,113 +1,139 @@
 # 18. Agentic SDLC
 
-> **Section:** Level Up → SDLC tab
-> **Route key:** `level-up` (Level Up shell tab id `sdlc`, experiment key `sdlc`)
-> **Source files:** `src/webview/page-sdlc.ts`, `src/webview/page-experiments.ts`, `src/webview/panel-request-service.ts` (`handleGetSdlcToolAnalysis`, `handleGetSdlcRepoScan`, `handleGetSdlcGitHubData`, `resolveWorkspaceRoot`, `resolveWorkspaceRoots`, `getGitHubRemote`, `getRepoContextFiles`, `getRepoWorkflows`, `getRepoAgenticWorkflows`, `fetchCopilotPrStats`, `fetchGitHubCount`, `fetchCollaboratorStats`, `getGitHubAccessToken`), `src/core/helpers.ts` (`WORK_PATTERNS`, `classifyWorkType`), `src/core/types/analytics-types.ts` (`WorkType`, `WORK_TYPES`, `WORK_TYPE_COLORS`), `src/core/parser-shared.ts` (sets `request.workType`), `src/core/analyzer-dashboard.ts` (`getHourlyDistribution`/`getHeatmap` use workType), `src/webview/panel-rpc.ts` (`getSessions` pageSize cap), `src/webview/panel.ts`, `docs/content/level-up/sdlc.md`
-> **Host availability:** VS Code webview only; under Level Up LLM gate (`llm: true`; nav hidden and navigation redirected otherwise; canvas hides Level Up and stubs `getSdlcRepoScan→{repos:[]}`, `getSdlcGitHubData→{}`, `getSdlcToolAnalysis→{mcpServers:[]}`). The page does **not** call an LLM; analyzers and repo scans are local. GitHub API RPC exists but is not invoked by this page.
+> **Section:** Level Up → Agentic SDLC tab
+> **Route key:** `level-up` (Level Up tab id `sdlc`, tab label "Agentic SDLC")
+> **Source files:** `packages/opencode-plugin/gui/page-levelup.ts` (`sdlcTab`, `workTypeEntries`), `gui/format.ts` (`formatNum`, `formatPct`), `gui/shell-controller.ts` (`fetchPage` case `level-up`), `gui/data-types.ts` (`LevelUpData`, `SdlcMcpServer`, `SdlcRepo`, `WorkflowOptimizationData`), `src/coach-service.ts` (`getLevelUpData`, `getSdlcToolAnalysis`, `getSdlcRepoScan`, `getInsights`), `src/extensions.ts` (`SDLC_SERVER_MAP`, `summarizeMcpServers`, `scanWorkspaceRepo`), `src/core/analyzer-insights.ts` (`InsightsAnalyzer`), `src/core/helpers.ts` (`WORK_PATTERNS`, `classifyWorkType`), `src/core/parser-shared.ts` (sets `request.workType`), `tests/gui-pages.test.mjs`, `tests/coach-service.test.ts`, `tests/extensions.test.ts`.
 
 ## Overview
 
-The Agentic SDLC tab scores how broadly the developer uses AI agents across the software-development lifecycle. It combines:
-- Three data sources: filtered session list, client-side-sorted MCP server usage analysis, and local workspace repo scan (`.github/` files).
-- A composite 0–110 score ("Needs Improvement" / "Good" / "Excellent"), five overview stats, a grid of detected SDLC-relevant MCP servers, a work-type distribution over session first messages, per-repo GitHub configuration cards, and up to five recommendations.
-- A host RPC `getSdlcGitHubData` that can fetch GitHub PR / Copilot coding-agent / agent-task / collaborator data with VS Code GitHub auth — implemented but **unwired** to any UI in the current code.
+The Agentic SDLC tab is a read-only local analytics view. It combines three data sources delivered through the Level Up page fetch:
+1. `getLevelUpData(filter)` — stats, `workTypes` distribution, `workflowOptimization`, `insights`.
+2. `getSdlcToolAnalysis(filter)` — counted MCP server tool calls from parsed sessions.
+3. `getSdlcRepoScan({})` — local filesystem scan of workspace roots (`.git/HEAD`, `AGENTS.md`, `package.json`, stack marker files).
 
-Level Up shell context: tabs Learning / Achievements / SDLC / Share; persisted `activeLabTab`; `experiments` flags default true; SDLC tab badge (`lu-badge-sdlc`) shows count of SDLC-relevant MCP servers from `getSdlcToolAnalysis` (called with the raw filter, so the handler's `params.filter` is absent and date/workspace/harness filters are not applied to the badge); OFF badge when disabled.
+It renders a simplified **0–70 Agentic SDLC Score** (thresholds Excellent/Good/Needs Improvement), five stat cards, a work-type bar chart and table, workflow-cluster and MCP-server tables, a repository scan table, and a conditional SDK-insights section. There are **no recommendations, no GitHub API data, no `.github/*` config scanning, no SDLC-relevance filtering in the UI, and no interactive controls**.
+
+All work is local; no model calls and no network calls occur. Level Up is not gated on `capabilities.llm`.
+
+### Level Up shell context (shared)
+
+- Header "Level Up" / "Grow your agentic engineering practice"; pill tabs `levelup-tabs`: Learning, Achievements, Agentic SDLC, Share; `levelTab` persisted in host Preferences (`ai-engineer-coach.preferences.v1`), default `learning`.
+- Page fetch (`shell-controller.ts`): `Promise.all([getLevelUpData({filter}), getSdlcToolAnalysis({filter}).catch(() => ({mcpServers:[]})), getSdlcRepoScan({}).catch(() => ({repos:[]}))])`; results merged into `{...levelUp, mcpServers?, repos?}`. Only `getLevelUpData` failure errors the page (error view + Retry). Loading shows `Loading Level Up`.
+- Wire filter: `fromDate` (range `7d`/`30d`/`90d` → local date; `all` omits) + `workspaceId`. No `toDate`, no harness.
+- Global range/workspace change invalidates cached pages and refetches; repo scan still uses `{}` (unfiltered). Cache key `page|range|workspace`.
 
 ## Layout and Regions
 
 ```
-┌──────────────────────────────────────────────────────────────────────────────┐
-│ ↻ Agentic SDLC                                         ╭──────╮              │
-│   How well are you using AI agents across the SDLC?    │  85  │ Excellent    │
-│                                                        ╰──────╯              │
-├──────────────────────────────────────────────────────────────────────────────┤
-│ [Total Sessions] [MCP Servers] [Agentic Workflows] [CI/CD Workflows] [Context Configs] │
-├───────────────────────────────────────────────┬──────────────────────────────┤
-│ 🌐 MCP Server Integration                     │ 🤖 GitHub Configuration      │
-│  ┌ GitHub  Source Control ┐                   │  ┌ workspaceName ──────────┐ │
-│  │ 12 tool calls           │                   │  │ ⚡ Agentic Workflows... │ │
-│  └─────────────────────────┘                   │  │ ⚙ Workflows...          │ │
-│                                               │  │ ✎ Context Files...      │ │
-│ 📊 Work Type Distribution                     │  └─────────────────────────┘ │
-│  ┌ feature 12 ▓▓▓▓ 30.0% ┐  … 8 cards         │  No .github/ config found    │
-│                                               │                              │
-│                                               │ 💡 Recommendations           │
-│                                               │  ⚠ Add AI Reviews …          │
-└───────────────────────────────────────────────┴──────────────────────────────┘
+Level Up                                  [Learning] [Achievements] [Agentic SDLC] [Share]
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│ (optional info notice when workTypes empty)                                             │
+│ [Agentic SDLC Score] [Total Sessions] [Work Types Used] [Workflow Clusters]             │
+│ [Estimated Time Saved]                                                                   │
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│ Work Type Distribution                                                                   │
+│   bar chart (when classified turns > 0) + table (Work type / Turns / Share)             │
+│ Workflows & MCP                                                                          │
+│   repeated-prompt summary line                                                           │
+│   workflow cluster table (top 10: label / occurrences / sessions)                       │
+│   MCP server table (label / category / tool calls)                                      │
+│ Repository Scan                                                                          │
+│   table (Workspace / Branch / Git / AGENTS.md / Detected stack)                         │
+│ SDLC Insights (when insights present)                                                    │
+│   5 stat cards + optional intent table + optional alert bullets                          │
+└────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Regions:
-1. **Hero** – refresh icon, title "Agentic SDLC", subtitle "How well are you using AI agents across the software development lifecycle?", score ring (CSS `--score`, `--score-color`) showing `finalScore.score`, and label below.
-2. **Stats row** – 5 cards (see Data Displayed).
-3. **Main column:**
-   - **MCP Server Integration** – grid of `.sdlc-mcp-card.sdlc-mcp-relevant` cards, or empty message.
-   - **Work Type Distribution** – 8 phase cards (all `WORK_TYPES` except `other`).
-4. **Sidebar:**
-   - **GitHub Configuration** – list of `.sdlc-ghaw-item` cards for up to 20 repos, active class if any config found.
-   - **Recommendations** – list of `.sdlc-rec-item` (icon, title, description).
+`entryNotice(entries.length === 0)` inserts an info notice **"Work type classification was not included in the Level Up payload for this filter."** whenever no positive work-type entries are present.
 
 ## Controls and Fields
 
-This page has **no input controls, filters, or buttons**. It uses the global sidebar filters (workspace, harness, date range) which trigger re-render, and the Level Up tab bar. All sections are read-only.
+No inputs, buttons, filters, or row actions exist on this tab; everything is read-only. Only the shared tab bar and global range/workspace controls affect it.
 
-| Element | Type | Behavior/Notes |
+| Element | Type | Behavior |
 |---|---|---|
-| Level Up tab button SDLC | Tab button | Selects/renders SDLC; persists `activeLabTab: 'sdlc'`; disabled state shows enable card with checkbox |
-| Score ring | Static display | CSS ring driven by `--score` and color green ≥70, yellow ≥40, red otherwise |
-| Recommendation items | Static | Icons: warning, globe, bolt, pencilDoc, gear, checkCircle, lightbulb |
+| Level Up tabs | `ui.tabs` | Switch tabs; persists `levelTab`. |
+| Work-type bar chart | `ui.chart` `kind: "bar"`, height 160 | Labels = sorted work-type names, series `"Turns"` values = counts, color `"accent"`. Rendered only when `totalTurns > 0`. |
+| Tables | `dataTable` | Native `ui.table` with sticky header, compact rows; empty messages listed below. |
+| Insight cards | `statCard` | Spec-driven rate, Review ratio, Prompt maturity, Migration readiness, Burnout risk. |
 
 ## Data Displayed
 
-### Score (`getPhaseScore`) — client-side
+### Score formula (`sdlcTab`, client-side)
 
-Inputs: `workTypeDistribution`, `total = sessions.total` (only checked for `=== 0`), `mcpCount` (number of **SDLC-relevant** MCP servers after filtering), booleans `hasAw` (`awCount > 0`), `hasWorkflows` (`wfCount > 0`), `hasContext` (`ctxCount > 0`).
+Inputs: `entries = workTypeEntries(d.workTypes)` (only entries with count > 0), `usedTypes = entries.length`, `byType` lowercase-keyed map, `clusters = workflowOptimization.clusters ?? []`.
 
-- If `total === 0`: `{label: 'No data', score: 0, color: muted}`.
-- Otherwise score = sum of:
-  - `+15` if `dist['code review'] > 0`
-  - `+15` if `dist['test'] > 0`
-  - `+10` if `dist['docs'] > 0`
-  - `+10` if `dist['config'] > 0`
-  - diversity bonus: `+10` if number of work types with count >0 is ≥5; `+5` if ≥3; else `0`
-  - MCP bonus: `+15` if `mcpCount >= 3`; `+10` if `mcpCount >= 1`; else `0`
-  - `+15` if `hasAw`
-  - `+10` if `hasWorkflows`
-  - `+10` if `hasContext`
-- Max possible score is **110** (not clamped to 100; ring may display >100).
-- Label/color thresholds: `score >= 70` → "Excellent", green; `score >= 40` → "Good", yellow; else "Needs Improvement", red.
+```
+score = 0
+if byType["code review"] > 0: score += 15
+if byType["test"] > 0:        score += 15
+if byType["docs"] > 0:        score += 10
+if byType["config"] > 0:      score += 10
+if usedTypes >= 5:            score += 10
+else if usedTypes >= 3:       score += 5
+if clusters.length > 0:       score += 10
+```
 
-### Overview stat cards
+- **Maximum = 70** (not 110). Score is not gated on sessions being zero; no sessions → entries empty → score 0.
+- Label: `score >= 70` → **"Excellent"** (`status-success`); `score >= 40` → **"Good"** (`status-warning`); otherwise **"Needs Improvement"** (`status-danger`).
+- Card is `statCard("Agentic SDLC Score", `${score}`, { sub: label, tone })`.
+- `usedTypes` counts distinct work types present with positive count, including `other`. Workflow clusters count any cluster returned.
 
-| Card label | Value | Formula / caveat |
+### Stat cards (exact order)
+
+| Card | Value | Sub / notes |
 |---|---|---|
-| Total Sessions | `sessions.total` | `getSessions` total count of sessions matching filter (workspace/harness + last activity/creation date inside date range), independent of pageSize cap |
-| MCP Servers | `mcpServers.length` | Count of MCP servers with `isSdlcRelevant === true` only (non-SDLC servers are filtered out before display and score) |
-| Agentic Workflows | `awCount` | Number of scanned repos where `.github/aw` contains at least one `.yml`/`.yaml`/`.md` file (count of repos, despite label plural) |
-| CI/CD Workflows | `wfCount` | Number of scanned repos with at least one `.yml`/`.yaml` in `.github/workflows` (count of repos) |
-| Context Configs | `ctxCount` | Number of scanned repos with at least one context file (`.github/agents/*.{yml,yaml,md}`, `.github/copilot-setup-steps.yml`, `.github/copilot-instructions.md`) |
+| Agentic SDLC Score | `${score}` | `scoreLabelText`; tone by thresholds |
+| Total Sessions | `formatNum(stats?.totalSessions)` | default tone |
+| Work Types Used | `${usedTypes}` | `${formatNum(totalTurns)} classified turns` |
+| Workflow Clusters | `formatNum(clusters.length)` | default tone |
+| Estimated Time Saved | `${Math.round(asFiniteNumber(workflowOptimization.estimatedTimeSavedMins))} min` | default tone |
 
-Color styling: Total Sessions default, MCP Servers blue, Agentic Workflows green, CI/CD Workflows blue, Context Configs purple. Note `page-sdlc.ts` scans all resolved workspace roots without applying the sidebar date/workspace/harness filter to repo scan (repo scan RPC takes `{}`).
+### Work type distribution
 
-### MCP Server Integration section
+Backend (`CoachService.getLevelUpData(filter)`): iterates `analyzer.filterRequests(f)` and increments `workTypes[request.workType]` for every request in the filtered set. `request.workType` is assigned when parsing via `classifyWorkType(messageText)` (`parser-shared.ts` `createRequest`, unless overridden). Classification checks ordered word-boundary lowercase-insensitive patterns, first match wins:
 
-Backend (`handleGetSdlcToolAnalysis`):
-- Requires `parseResult`; if missing returns `{mcpServers: [], toolCounts: {}}`.
-- Params: `getSdlcToolAnalysis` reads `params.filter` only if present and validates DateFilter (`fromDate`,`toDate`,`workspaceId`/`workspace`,`harness`). **Date range (`fromDate`/`toDate`) is not used**; only `filter.workspaceId` (matches session `workspaceId` or `workspaceName`) and `filter.harness` (strict equality) filter sessions.
-- Iterates every request's `toolsUsed`; takes tool names starting with `mcp_`; strips `mcp_`; `serverId = rest.slice(0, rest.indexOf('_'))` if an underscore occurs after position 0, else the whole rest. **Consequence:** server IDs containing underscores are truncated at the first underscore (e.g. `mcp_azure_devops_x` → `azure`), so map entries containing underscores (`azure_mcp`) cannot match this extraction; hyphenated IDs like `azure-devops` can.
-- Counts calls per `serverId` across filtered sessions; maps to `{id, label, category, toolCalls, isSdlcRelevant}`; unknown server IDs get `label=id`, `category='Other'`, `isSdlcRelevant=false`; sorted by `toolCalls` descending.
-- Page filters to `isSdlcRelevant` only.
+| Order | Work type | Pattern keywords |
+|---|---|---|
+| 1 | `bug fix` | fix, bug, error, issue, crash, exception, debug, problem, broken, fail, wrong |
+| 2 | `refactor` | refactor, rename, extract, move, cleanup, simplify, restructure, reorganize |
+| 3 | `code review` | review, pr, pull request, code review, comment on, feedback, approve |
+| 4 | `test` | test, spec, expect, assert, mock, stub, coverage, vitest, jest, pytest, unittest |
+| 5 | `docs` | doc, readme, comment, explain, jsdoc, typedoc, docstring, swagger, openapi |
+| 6 | `style` | style, css, scss, sass, theme, layout, padding, margin, font, color, design, ui |
+| 7 | `config` | config, setup, install, dependency, package, ci, cd, pipeline, deploy, docker, k8s, terraform, bicep, env, yaml, yml |
+| 8 | `feature` | add, create, implement, build, feature, new, scaffold, generate, develop |
+| 9 | `other` | fallback when none match |
 
-SDLC server map (`sdlcServerMap`) — complete list (30 keys):
+Client normalization (`workTypeEntries`): if `workTypes` is an array, accepts entries with `type ?? workType ?? "other"` and finite `count ?? occurrences`, filtering `count > 0`; if record, maps `[type, count]` with finite count and filters `count > 0`; otherwise `[]`. `totalTurns = sum(counts)` (includes `other`), `usedTypes = entries.length`.
 
-| serverId key | Label | Category |
+- Rows are sorted by count descending; `share = totalTurns > 0 ? formatPct(entry.count / totalTurns * 100) : "0%"`. `formatPct(value, digits=1)`: non-finite → `"—"`; if `abs >= 100` rounds to integer, else `Number(value.toFixed(1))`, then `%` (e.g. 33.333 → "33.3%", 100 → "100%").
+- Chart labels/values use sorted rows; height 160.
+- Table columns: `work type` (key `type`, title "Work type", width `"full"`), `Turns` (key `count`, width 90, align `"end"`), `Share` (key `share`, width 80, align `"end"`). Empty message: **"No work type distribution in this payload."** `other` is included in table/chart when count > 0, unlike upstream's hidden `other`.
+
+### Workflows & MCP section
+
+- Summary text: **`${formatNum(totalRepetitions)} repeated prompt(s) across ${clusters.length} cluster(s) · est. ${Math.round(estimatedTimeSavedMins)} min saved.`**
+- Workflow table: first **10** `clusters`: `id: sdlc-wf-${cluster.id ?? i}-${i}`, `label: cluster.label || cluster.id || "Workflow ${i + 1}"`, `occurrences: asFiniteNumber(cluster.occurrences)`, `sessions: asFiniteNumber(cluster.sessions)`. Columns: "Workflow cluster" full, "Occurrences" 100 align end, "Sessions" 90 align end. Empty: **"No workflow clusters in this range."**
+- MCP server table: renders **all** entries in `d.mcpServers` (from `getSdlcToolAnalysis`), with no filtering on `isSdlcRelevant`: rows `{ id: mcp-${server.id ?? i}-${i}, label: server.label || server.id || "MCP server", category: server.category || "Other", toolCalls: asFiniteNumber(server.toolCalls) }`. Columns: "MCP server" full, "Category" 150, "Tool calls" 90 align end. Empty: **"No MCP server tool calls in this range."**
+
+#### MCP analysis backend (`CoachService.getSdlcToolAnalysis(filter)`)
+
+- Validated `DateFilter` (`fromDate`/`toDate`/`workspaceId` or `workspace` alias; plugin validator has no harness field). Iterates `analyzer.filterRequests(f)`; for each `request.toolsUsed` tool name:
+  - skips names not starting with `mcp_`;
+  - `rest = tool.slice(4)`; `idx = rest.indexOf("_")`; `serverId = idx > 0 ? rest.slice(0, idx) : rest`.
+  - Consequence: server IDs with underscores truncate at the first underscore (`mcp_azure_devops_x` → `azure`). Map lookup is case-sensitive.
+- Counts calls per `serverId`; `summarizeMcpServers` maps to `{ id, label, category, toolCalls, isSdlcRelevant }`, sorted by `toolCalls` descending; unknown IDs get `label = id`, `category = "Other"`, `isSdlcRelevant = false` (still returned and displayed).
+- Handler in `src/index.ts` validates input via `validateDateFilter(input)`; shell passes `{filter: wireFilter}`, so date-from/workspace filtering applies.
+
+#### Current `SDLC_SERVER_MAP` (25 entries)
+
+| Key | Label | Category |
 |---|---|---|
 | `github` | GitHub | Source Control |
 | `atlassian` | Atlassian (Jira/Confluence) | Project Management |
 | `jira` | Jira | Project Management |
-| `azure-devops` | Azure DevOps | DevOps |
-| `azuredevops` | Azure DevOps | DevOps |
-| `azure_mcp` | Azure | Cloud |
+| `azure` | Azure | Cloud |
 | `linear` | Linear | Project Management |
 | `slack` | Slack | Communication |
 | `sentry` | Sentry | Error Tracking |
@@ -116,169 +142,117 @@ SDLC server map (`sdlcServerMap`) — complete list (30 keys):
 | `docker` | Docker | Containers |
 | `kubernetes` | Kubernetes | Containers |
 | `postgres` | PostgreSQL | Database |
-| `mysql` | MySQL | Database |
 | `supabase` | Supabase | Backend |
 | `vercel` | Vercel | Deployment |
-| `netlify` | Netlify | Deployment |
 | `figma` | Figma | Design |
 | `notion` | Notion | Documentation |
-| `confluence` | Confluence | Documentation |
-| `grafana` | Grafana | Monitoring |
-| `pagerduty` | PagerDuty | Incident Management |
-| `snyk` | Snyk | Security |
-| `sonarqube` | SonarQube | Code Quality |
 | `circleci` | CircleCI | CI/CD |
-| `jenkins` | Jenkins | CI/CD |
 | `terraform` | Terraform | Infrastructure |
-| `pulumi` | Pulumi | Infrastructure |
-| `mslearnmcp` | Microsoft Learn | Documentation |
+| `context7` | Context7 | Documentation |
+| `browse` | Browse | Browser |
+| `blink` | Blink | Project Management |
+| `mobbin` | Mobbin | Design |
+| `crawl4ai` | Crawl4AI | Web |
+| `rea` | REA | Reverse Engineering |
+| `whatsapp` | WhatsApp | Communication |
 
-Card display: server `label`, badge `category`, text `{toolCalls} tool calls`. Empty state: "No SDLC MCP servers detected in your sessions. Add tools like GitHub, Atlassian, or Azure DevOps MCP servers to your setup."
+No `isSdlcRelevant` badge, relevance filter, or SDLC-relevance count is shown in the tab.
 
-### Work Type Distribution section
+### Repository Scan
 
-- Source: `getSessions({page: 1, pageSize: 500, filter})`. **Panel RPC caps `pageSize` at 100**, so only up to the 100 most recent filtered sessions are returned and classified; `sessions.total` (displayed Total Sessions) may be larger.
-- For each returned session with non-empty `firstMessage`, client-side `classifyWorkType(firstMessage)` (local copy in `page-sdlc.ts`, identical to `helpers.ts` `WORK_PATTERNS` / parser-side `request.workType` classification) assigns one type; sessions with empty `firstMessage` are skipped. `classifiedTotal` = sum of all counts including `other`; percentage denominator is `classifiedTotal` (not total sessions).
-- Classification regex order (first match wins, word-boundary `\b…\b`, case-insensitive):
-  1. `bug fix`: `fix|bug|error|issue|crash|exception|debug|problem|broken|fail|wrong`
-  2. `refactor`: `refactor|rename|extract|move|cleanup|simplify|restructure|reorganize`
-  3. `code review`: `review|pr|pull request|code review|comment on|feedback|approve`
-  4. `test`: `test|spec|expect|assert|mock|stub|coverage|vitest|jest|pytest|unittest`
-  5. `docs`: `doc|readme|comment|explain|jsdoc|typedoc|docstring|swagger|openapi`
-  6. `style`: `style|css|scss|sass|theme|layout|padding|margin|font|color|design|ui`
-  7. `config`: `config|setup|install|dependency|package|ci|cd|pipeline|deploy|docker|k8s|terraform|bicep|env|yaml|yml`
-  8. `feature`: `add|create|implement|build|feature|new|scaffold|generate|develop`
-  9. fallback: `other`
-- Displayed cards: `WORK_TYPES.filter(wt => wt !== 'other')` → 8 cards in this order with color dot/bar from `WORK_TYPE_COLORS`:
-  | Work type | Color |
-  |---|---|
-  | `feature` | `#58a6ff` |
-  | `bug fix` | `#f85149` |
-  | `refactor` | `#d29922` |
-  | `code review` | `#da7756` |
-  | `docs` | `#3fb950` |
-  | `test` | `#bc8cff` |
-  | `style` | `#f778ba` |
-  | `config` | `#79c0ff` |
-  | (`other` hidden, `#8b949e`) | |
-- Card shows dot, lowercase type name, count; bar width `pct%` (raw number in style); percentage text `pct.toFixed(1)%`. No empty-state text; all 8 cards render with 0 counts / 0.0% when no data. Note `other` sessions reduce displayed percentages without appearing as a card.
+Backend (`CoachService.getSdlcRepoScan()` — input ignored; handler takes no args):
+- Collects unique absolute workspace roots in a `Map` (insertion order):
+  1. For each synced session with a non-empty `workspaceRootPath` (OpenCode session `directory`), first occurrence per root creates `{ workspaceId: session.workspaceId, workspaceName: session.workspaceName, rootPath }`; root must exist and be a directory.
+  2. Then each `configuredWorkspaceRoots` from `CoachService` constructor options (empty in default plugin `new CoachService()`; tests inject them): `workspaceId = resolved path`, `workspaceName = path.basename(resolved)`; only existing directories; skipped if already present.
+- Returns `{ repos: [...byRoot.values()].map(scanWorkspaceRepo) }`, no recency sorting and no slice limit.
 
-### GitHub Configuration section (local repo scan)
+`scanWorkspaceRepo({workspaceId, workspaceName, rootPath})`:
+- `isGitRepo = fs.existsSync(root/.git)`; if true, reads `root/.git/HEAD` and parses `^ref:\s*refs\/heads\/(.+)$` → `branch` (omitted for detached HEAD or read error); errors swallowed.
+- `hasAgentsMd = fs.existsSync(root/AGENTS.md)`; `hasPackageJson = fs.existsSync(root/package.json)`.
+- `languages`: checks in fixed order `package.json → "TypeScript/JavaScript"`, `tsconfig.json → "TypeScript"`, `pyproject.toml → "Python"`, `Cargo.toml → "Rust"`, `go.mod → "Go"`, `pom.xml → "Java"`; deduplicates via `Set` preserving order.
 
-Backend `getSdlcRepoScan` (params `{}`):
-- Resolves workspace roots from `parseResult.workspaces` via `resolveWorkspaceRoot`:
-  1. `workspace.json` under workspace path: `folder` or `workspace` string, `fileUriToPath`, trailing slashes stripped, must exist on disk.
-  2. `workspace.yaml`: regex `folder:\s*['"]?([^'"\n]+)`, decoded, must exist.
-  3. If `package.json` exists in workspace path → workspace path.
-  4. Else null (skipped).
-- Orders roots by latest session activity (`lastMessageDate || creationDate`) descending.
-- Per repo (`scanWorkspaceRepo`) returns:
-  - `workspace`: workspace name
-  - `remote`: owner/repo from `.git/config` matching `url = (https?://github.com/|git@github.com:)([^/\s]+/[^/\s.]+)` with `.git` stripped; null if absent. **Not displayed in UI.**
-  - `contextFiles`: entries in `.github/agents` ending `.yml`/`.yaml`/`.md` mapped as `agents/<file>`; plus `copilot-setup-steps.yml` if `.github/copilot-setup-steps.yml` exists; plus `copilot-instructions.md` if `.github/copilot-instructions.md` exists.
-  - `workflows`: entries in `.github/workflows` ending `.yml`/`.yaml` (bare filenames).
-  - `agenticWorkflows`: entries in `.github/aw` ending `.yml`/`.yaml`/`.md` (bare filenames).
-- Directory read errors return empty arrays.
+Client table rows:
+- `workspace: repo.workspaceName || repo.rootPath || "—"`
+- `branch: repo.branch || "—"`
+- `git: repo.isGitRepo ? "yes" : "no"`
+- `agents: repo.hasAgentsMd ? "yes" : "no"`
+- `languages: (repo.languages ?? []).join(", ") || "—"`
+- Row id `repo-${repo.workspaceId ?? i}-${i}`. Columns: Workspace (full), Branch (120), Git (70), AGENTS.md (90), Detected stack (180). Empty: **"No repository scan data available."**
+- `hasPackageJson` and `rootPath` (except fallback) are not shown; no remote-host API data.
 
-Page display:
-- Reorders repos: those with `agenticWorkflows.length > 0` first, then the rest; slices to **20**.
-- Empty state (`repos.length === 0`): "No workspace repos resolved. Open projects in VS Code to scan."
-- Card title: `r.workspace`. Active class when any of agenticWorkflows/workflows/contextFiles non-empty.
-- Detail lines:
-  - If agenticWorkflows >0: bolt icon, bold **Agentic Workflows** `(.github/aw): {list joined ', '}`.
-  - If workflows >0: gear icon, bold **Workflows** `(.github/workflows): {list joined ', '}`.
-  - If contextFiles >0: pencilDoc icon, bold **Context Files** `: {list joined ', '}`.
-  - If none: "No .github/ config found".
+### SDLC Insights (when `d.insights` is truthy)
 
-### Recommendations (`generateRecommendations`)
+Rendered from `getInsights(filter)` (`InsightsAnalyzer`):
 
-Uses `classifiedTotal` (called `total`), `mcpServers` (filtered SDLC-relevant), `awCount`, `wfCount`, `ctxCount`. Logic in order:
-- If `classifiedTotal === 0`: returns only `{icon: lightbulb, title: 'Start using AI', description: 'Begin using GitHub Copilot to see SDLC insights.'}`.
-- `reviewPct = dist['code review'] / total * 100`; if `< 5`: warning icon, **"Add AI Reviews"**, "Less than 5% of sessions involve code review. Use Copilot as a reviewer for PRs."
-- `testPct = dist['test'] / total * 100`; if `< 10`: warning icon, **"More AI Testing"**, "Low test session ratio. Ask Copilot to write tests alongside features."
-- If `mcpServers.length === 0`: globe icon, **"Add SDLC MCP Servers"**, "Connect GitHub, Atlassian, or Azure DevOps MCP servers for deeper integration."
-- If `awCount === 0`: bolt icon, **"Enable Agentic Workflows"**, "Set up GitHub Agentic Workflows in .github/aw/ for automated agent-driven tasks."
-- If `ctxCount === 0`: pencilDoc icon, **"Add Context Files"**, "Create .github/agents/ or copilot-instructions.md to give Copilot project-specific guidance."
-- If `wfCount === 0`: gear icon, **"Add CI/CD Workflows"**, "Set up GitHub Actions in .github/workflows/ for automated testing and deployment."
-- If no recommendations were added (all conditions met): checkCircle icon, **"Well-integrated SDLC"**, "You are using AI agents across multiple phases with MCP integration. Keep it up!"
-- Finally slices to first **5**.
+| Card | Value | Details |
+|---|---|---|
+| Spec-driven rate | `specDriven?.specDrivenRate != null ? formatPct(specDriven.specDrivenRate) : "Not reported"` | Analyzer returns a fraction 0–1 (`specDrivenCount / totalSessions` over sessions with ≥3 requests). Page passes it directly to `formatPct` without ×100 (e.g. 0.42 → "0.4%"); mocks using 42 render "42%". |
+| Review ratio | `productionReview?.reviewRatio != null ? formatPct(reviewRatio) : "Not reported"` | Analyzer fraction `estimatedReviewedLoc / totalAiLoc`; same direct `formatPct` behavior. |
+| Prompt maturity | `promptMaturity?.overallGrade \|\| "Not reported"` | Sub: `Score ${Math.round(score)}` only if `score != null`. Grade from A–F prompt rubric (`scoreToGrade`). |
+| Migration readiness | `migrationReadiness?.readinessScore != null ? `${Math.round(readinessScore)}/100` : "Not reported"` | Readiness score 0–100. |
+| Burnout risk | `sustainablePace?.burnoutRisk \|\| "Not reported"` | `"low" \| "medium" \| "high"` derived from human-typed pace alerts. |
+
+Below the cards:
+- Intent table if `Object.entries(insights.intentClassification?.distribution ?? {})` is non-empty: columns "Session intent" (`intent`, full) / "Sessions" (90, end), `count: asFiniteNumber(count)`. Empty message not reachable after non-empty check.
+- Alert bullets: `insights.sustainablePace.alerts` (bulletList) when length > 0.
+- No learning-velocity card/table, no weekly trends, no unstructured examples, no migration feature details.
+- Because `CoachService.getLevelUpData` always includes `insights`, the section normally renders even with empty/zero values; if payload omits `insights`, section is omitted entirely.
 
 ## Interactions
 
 ### Page load
-- **Trigger:** Click Level Up → SDLC.
-- **Behavior:** Renders `LoadingScreen` "Analyzing SDLC patterns...". Awaits `Promise.all` of:
-  1. `rpc('getSessions', { page: 1, pageSize: 500, filter })` → session list (capped at 100 by panel-rpc)
-  2. `rpc('getSdlcToolAnalysis', { filter })` → MCP servers
-  3. `rpc('getSdlcRepoScan', {})` → repos
-- Computes work-type distribution, filters SDLC MCP servers, sorts/slices repos, aggregates counts, computes score and recommendations, renders.
-- **Failure:** If any of the three RPCs rejects, render promise rejects and `withErrorBoundary('Level Up', …)` shows "⚠️ Failed to render Level Up / {message} / Try reloading…".
-- **Loading:** Always shows LoadingScreen when tab renders (renderTab clears tab content first).
 
-### Change global sidebar filter
-- Workspace/harness/date change triggers `renderPageLater(currentPage)` → re-renders Level Up (active tab) → SDLC refetches sessions and tool analysis with new filter. Repo scan remains unfiltered (`{}`). Tool analysis backend honors only workspaceId/harness, not dates.
+- **Trigger:** open Level Up with active tab `sdlc`; tab switch to Agentic SDLC; global filter change; refresh.
+- **Behavior:** shell fetch sequence above; tab computes score/tables synchronously. No tab-local loading or error UI; page-level `Loading Level Up` / error view with **Retry**.
+- **Degradations:** `getSdlcToolAnalysis` or `getSdlcRepoScan` rejection is swallowed to empty arrays (tables show empty messages); `getSdlcToolAnalysis` invalid filter error also swallowed by catch. `getLevelUpData` invalid filter rejects and errors the page.
 
-### GitHub data RPC (`getSdlcGitHubData`) — implemented, not called by UI
-No button or code path in any current page calls this RPC. Documented for completeness / future use.
+### Filter change
 
-- **Validation:** `owner`/`repo` must be non-empty strings else error `Missing owner/repo`. Unless `owner === '_auth_'`, each must match `/^[A-Za-z0-9._-]+$/` else error `Invalid owner/repo`.
-- **Auth flow:** `getGitHubAccessToken(requestAuth)` calls `vscode.authentication.getSession('github', ['repo', 'read:org'], { createIfNone: requestAuth })`; returns `session?.accessToken` or `undefined` on error/no session. `requestAuth` is true only when `owner === '_auth_' && params.requestAuth === true`.
-- **Probe mode:** `owner === '_auth_'`: if no token → `{ authRequired: true, error: 'GitHub authentication required. Sign in to see PR and agent data.' }`; if token exists → `{ authRequired: false }` (no GitHub calls). For normal owner/repo with no token → same `authRequired: true` response object (returned as a normal RPC response, not an RPC error).
-- **Headers:** `Authorization: Bearer <token>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`. Preview headers used for coding-agent runs and agent tasks with `X-GitHub-Api-Version: 2026-03-10`. All `fetch` calls use `{ redirect: 'error' }`.
-- **External endpoints and returned data:**
+- Range/workspace change clears page cache and refetches. `getLevelUpData` and `getSdlcToolAnalysis` receive `{ filter: { fromDate?, workspaceId? } }`; repository scan ignores filter entirely. `fromDate` is local-date string computed from `now - (days - 1) * 86_400_000`.
 
-| # | Endpoint | Auth/headers | Params | Result mapping | Failure behavior |
-|---|---|---|---|---|---|
-| 1 | `GET https://api.github.com/repos/{owner}/{repo}/pulls?state=all&per_page=50&sort=updated&direction=desc` | standard headers | owner/repo URL-encoded; 50 most recently updated PRs, all states | `copilotPrs = { total: prs.length, assignedToCopilot, reviewedByCopilot }`. `isCopilotLogin(login)`: lowercased login includes `copilot`, OR login exactly `github-actions[bot]`, OR login starts with `copilot-swe-agent`. `assignedToCopilot` increments if PR author or any assignee is Copilot; `reviewedByCopilot` increments if any `requested_reviewers` is Copilot. | Non-ok or exception returns zeros `{total:0,assignedToCopilot:0,reviewedByCopilot:0}` |
-| 2 | `GET https://api.github.com/repos/{owner}/{repo}/copilot/coding-agent/runs?per_page=100` | preview headers | per_page 100 | `codingAgentRuns = number \| null`: array → length; object with numeric `total_count` → `total_count`; other object → 0 | Non-ok or exception → `null` |
-| 3 | `GET https://api.github.com/repos/{owner}/{repo}/agent-tasks?per_page=100` | preview headers | per_page 100 | `agentTasks = number \| null`: same as above | Non-ok or exception → `null` |
-| 4 | `GET https://api.github.com/repos/{owner}/{repo}/collaborators?per_page=100` | standard headers | per_page 100 | `collaborators = [{ total: collaborators.length, withCopilot: 0 }]` (withCopilot always 0 — placeholder) | Non-ok or exception → `[]` |
+### No other interactions
 
-- **Response shape:** `{ copilotPrs, codingAgentRuns, agentTasks, collaborators }` returned via `postResponse`.
-- **Notes:** No pagination beyond `per_page`; no caching; sequential awaits for the four calls; GitHub token only requested with `createIfNone` in probe mode; normal repo calls never prompt for auth (`createIfNone: false`).
+- No recommendations, row clicks, expand/collapse, open-external, copy, or settings.
 
 ## API and Data Dependencies
 
-| Host RPC / analyzer method / external endpoint | Trigger | Params | Returns | Notes |
+| RPC / method | Trigger | Input | Return (used fields) | Notes |
 |---|---|---|---|---|
-| `getSessions` → `TimelineAnalyzer.getSessions(page,pageSize,filter,search)` | Load | `{page:1,pageSize:500,filter}`; panel-rpc caps pageSize to 100 | `{total, page, pageSize, sessions:[{sessionId,workspaceName,workspaceId,creationDate,lastMessageDate,requestCount,firstMessage}]}` | `firstMessage` = first request message substring 120; sorted by lastMessageDate desc. |
-| `getSdlcToolAnalysis` → `PanelRequestService.handleGetSdlcToolAnalysis` | Load; also Level Up badge | `{filter: DateFilter}` | `{mcpServers:[{id,label,category,toolCalls,isSdlcRelevant}]}` (or `{mcpServers:[],toolCounts:{}}` when parse result missing) | Local parse result only; MCP map above; filters workspaceId/harness only; unknown ids marked not relevant. |
-| `getSdlcRepoScan` → `handleGetSdlcRepoScan` | Load | `{}` | `{repos:[{workspace,remote,contextFiles,workflows,agenticWorkflows}]}` | Local filesystem scan of resolved workspace roots. Canvas stub `{repos:[]}`. |
-| `getSdlcGitHubData` → `handleGetSdlcGitHubData` | Not called by UI | `{owner, repo, requestAuth?}` | `{authRequired?, error?}` or `{copilotPrs, codingAgentRuns, agentTasks, collaborators}` | GitHub REST API via bearer token; endpoints above. Canvas stub `{}`. |
-| `vscode.authentication.getSession('github', ['repo','read:org'], {createIfNone})` | Inside GitHub RPC | scopes `repo`, `read:org` | access token | VS Code GitHub auth provider. |
-| `classifyWorkType` (local copy in page) / `helpers.ts` | Load | firstMessage | WorkType | Duplicate regex list; parser also precomputes `request.workType` with same patterns in `parser-shared.ts`. |
-| Example other pages' use of work types | — | — | — | `getHourlyDistribution`/`getHeatmap` in `DashboardAnalyzer` group human requests by `r.workType || classifyWorkType(messageText)`. Parser/analyzer work type tests exist (`analyzer-dashboard.test.ts`, `helpers.test.ts`). |
-
-## Page Relationships
-
-- **From:** Sidebar Level Up → SDLC tab; persisted `activeLabTab === 'sdlc'`.
-- **To:** Other Level Up tabs (Learning, Achievements, Share). No outbound links on this page.
-- **Data coupling:** Uses `getSessions` (Timeline analyzer) and `getWorkflowOptimization`? No — SDLC does not use workflows data; Achievements uses `getWorkflowOptimization`/`getInsights`-adjacent analyzers. `getInsights` and `getWorkflowOptimization` back the **orphan** pages `page-insights.ts` and `page-workflows.ts` (present in `src/webview` but not routed in `app.ts`); related data is exposed through MCP/chat tools `aiEngineerCoach_insights` and `aiEngineerCoach_workflows` (`src/mcp/tools.ts`, `src/mcp/formatters.ts`) and RPC. SDLC tab badge shares `getSdlcToolAnalysis`. `getSdlcGitHubData` has no caller.
+| `getLevelUpData` → `CoachService.getLevelUpData(filter)` | Level Up fetch | validated filter (nested/flat) | `stats.totalSessions`, `workTypes: Record<string, number>`, `workflowOptimization: { clusters[], totalRepetitions, estimatedTimeSavedMins }`, `insights` | Local analyzer; `workTypes` counted over `filterRequests(f)` by parser-assigned `request.workType`. |
+| `getSdlcToolAnalysis` → `CoachService.getSdlcToolAnalysis(filter)` | Level Up fetch | validated filter | `{ mcpServers: [{ id, label, category, toolCalls, isSdlcRelevant }] }` | Local request `toolsUsed`; no network. |
+| `getSdlcRepoScan` (handler ignores input) → `CoachService.getSdlcRepoScan()` | Level Up fetch | `{}` | `{ repos: [{ workspaceId, workspaceName, rootPath, isGitRepo, branch?, hasAgentsMd, hasPackageJson, languages[] }] }` | Read-only filesystem checks in existing workspace roots. |
+| `getCapabilities` | Shell | `{}` | `{ host: "opencode", llm }` | Not used by SDLC; Level Up not gated. |
+| `WorkflowAnalyzer.getWorkflowOptimization` (indirect) | via `getLevelUpData` | filter | clusters | Supplies both workflow table and score cluster bonus. |
+| `InsightsAnalyzer.getInsights` (indirect) | via `getLevelUpData` | filter | specDriven, productionReview, promptMaturity, migrationReadiness, sustainablePace, intentClassification | Local heuristics only. |
 
 ## Business Rules and Edge Cases
 
-- **LLM gate:** Level Up is hidden/redirected when `!llmAvailable()`, even though SDLC uses no LLM. Canvas excludes Level Up and stubs SDLC RPCs.
-- **Feature flag:** `experiments.sdlc` defaults true; set false in webview state shows enable card (checkbox "Disabled") and OFF badge.
-- **Session limit mismatch:** Requests `pageSize: 500` but host caps at 100. Work-type distribution and recommendations percentages therefore describe at most the 100 most recently active filtered sessions, while "Total Sessions" and the zero-check for score use `sessions.total`. With >100 sessions, counts/percentages can be based on a subset. (Not documented in docs.)
-- **Empty/zero states:** No sessions → Total Sessions 0, score 0 "No data", work-type cards all 0, recommendations single "Start using AI". No SDLC MCP servers → empty message; repos none → empty message.
-- **Score edge:** Max 110 (sum of bonuses), not clamped; "Excellent" ≥70. Score uses `mcpServers.length` after filtering to SDLC-relevant. Note `hasAw`/`wfCount`/`ctxCount` are computed across all scanned repos, not just displayed top 20.
-- **MCP parsing edge:** Tool names must start with `mcp_`; server ID split at first `_`; map lookup is keyed by exact lower-case serverId (case-sensitive) — tool names with uppercase server id won't match and become "Other"/not relevant. `azure_mcp` key is unreachable with underscore splitting. Badge count fetches server analysis with filter passed directly instead of `{filter}` → unfiltered by workspace/harness/dates. Backend ignores date range entirely for MCP analysis and only matches workspaceId against session workspaceId or workspaceName.
-- **Repos ordering:** Backend sorts by session recency; page moves repos with agentic workflows ahead of those without, preserving relative order within groups, then slices 20. `remote` returned but not shown. All repository/scan functions swallow filesystem errors (return empty).
-- **Work-type classification:** Regex word-boundary matching on lower/upper case; first rule wins; ambiguous prompts can match earlier categories (e.g., "review PR" → code review). Uses only `firstMessage` (first request, first 120 chars) rather than all requests or `firstMessage` of last session; sessions with empty firstMessage skipped. `other` included in denominator but has no card. Work type list/colors from `analytics-types.ts`.
-- **GitHub RPC security/validation:** Owner/repo sanitized by regex and URL-encoded; redirects refused; `_auth_` probe special-case; token scopes `repo` + `read:org`; errors swallowed per endpoint returning zeros/null/[]; non-ok status not surfaced. `withCopilot` always 0 and unused. No network calls happen on page load.
-- **Loading/error:** Loading screen "Analyzing SDLC patterns..."; fatal RPC error → Level Up error boundary fallback. No per-section error states.
-- **Accessibility:** No interactive controls besides tabs; score ring is visual with text label; cards use semantic headings (`h3`), plain div lists; no ARIA labels/landmarks beyond existing; status colors accompanied by text labels ("Excellent"/"Good"/"Needs Improvement").
-- **Docs discrepancies:** `docs/content/level-up/sdlc.md` says "Four summary metrics" but UI has **five** (adds **Context Configs**). Docs describe **CI/CD Workflows** as "CI/CD pipeline interactions detected" and **Agentic Workflows** as "Count of detected agentic workflow patterns" — code counts **repos** with `.github/workflows` or `.github/aw` files (not interactions). Docs say MCP section "lists every MCP server you have used"; code shows only `isSdlcRelevant` servers (unknown servers hidden) and the backend returns unknown ones flagged false. Docs work-type list omits recommendation thresholds, the score ring, GitHub Configuration, recommendations, and the `other` denominator behavior; docs say "Feature -- Building new functionality" etc. while code displays lowercase exact type values (`feature`, `bug fix`, …). Docs omit the score ring entirely.
+- **Score max 70:** code review 15 + test 15 + docs 10 + config 10 + diversity 10 + clusters 10. There is no MCP bonus, no agentic-workflow/CI/CD/context-file bonus, and no zero-sessions "No data" label.
+- **Work-type counts are request counts**, not session counts (unlike upstream first-message session classification). `other` contributes to `totalTurns`, `usedTypes`, and the diversity bonus/table.
+- **No MCP relevance filtering:** unknown IDs and `isSdlcRelevant:false` entries are returned/rendered; `SDLC_SERVER_MAP` has 25 keys and lacks several upstream keys; underscore IDs truncate at first underscore, so `azure_devops`-style buckets become `azure`, and an `azure_mcp` key would be unreachable.
+- **Date filter:** goes through `validateDateFilter`; invalid real calendar dates throw. `getSdlcToolAnalysis` filtering applies only through `filterRequests`; repo scan ignores it.
+- **Repo scan edge cases:** `.git` may be a file in worktrees/submodules (still `existsSync` true, then `.git/HEAD` read fails → branch undefined); missing roots skipped; duplicate roots deduped by exact path key (`session.workspaceRootPath` vs resolved configured roots may differ if non-normalized); no `.github`, remote, recency, or file-content reading.
+- **Formatting:** `formatNum` K/M/B for non-negative ≥1e3, else rounded integer; negatives rounded string; non-finite "0"; `formatPct` non-finite "—". `estimatedTimeSavedMins` rounded to integer minutes; summary uses `formatNum(totalRepetitions)`.
+- **Empty states:** no work types → notice + score 0 ("Needs Improvement") + 0 classified turns + empty work-type table, workflow/MCP/repo empty messages; insights still renders if present. No SDLC MCP servers / repos → empty table messages.
+- **Insights rate units:** `formatPct` is applied to fractions for spec-driven/review rates, under-reporting by 100× vs mock values; preserve exact current behavior unless fixing as a bug.
+- **Privacy/accessibility:** local read-only analysis (existence checks + `.git/HEAD` only); no network/LLM. Content is static text/tables/chart/cards with textual percentages and progress labels; no chart alt-text beyond labels/table fallback.
+
+## Current Limitations / Deferred (Upstream-Only)
+
+Not in the current OpenCode plugin; do not implement as current:
+- Upstream 0–110 score with SDLC MCP count bonus (+15/+10), agentic workflow (+15), CI/CD workflows (+10), context configs (+10); "No data" label.
+- Upstream MCP map (30 keys incl. `azure-devops`, `azuredevops`, `azure_mcp`, `mysql`, `netlify`, `confluence`, `grafana`, `pagerduty`, `snyk`, `sonarqube`, `jenkins`, `pulumi`, `mslearnmcp`), SDLC-relevant-only rendering, "no SDLC MCP servers" empty copy.
+- Upstream five overview cards (Total Sessions, MCP Servers [relevant count], Agentic Workflows, CI/CD Workflows, Context Configs), 8 work-type phase cards with color bars, percentage relative to `classifiedTotal` of up to 100 first-message sessions, classification from `firstMessage` rather than every request.
+- Upstream repository scan with workspace resolution (`workspace.json`/`workspace.yaml`/`package.json`), `.github/agents`, `.github` setup/instruction/context files, `.github/workflows`, `.github/aw`, `.git/config` remote, recency ordering, agentic-first reorder, top-20 slice, remote-host configuration sidebar cards.
+- Recommendations engine (Add AI Reviews, More AI Testing, Add SDLC MCP Servers, Enable Agentic Workflows, Add Context Files, Add CI/CD Workflows, Well-integrated SDLC / Start using AI, sliced to 5).
+- `getSdlcGitHubData` RPC and remote-host auth/REST integration (present only as unused upstream types in `src/core/types/rpc-types.ts`; not registered in `src/rpc.ts`, no UI caller).
+- Level Up experiment/OFF badge, tab badge count of relevant MCP servers, LLM navigation gate.
 
 ## Recreation Checklist
 
-1. Implement `level-up` SDLC tab and persisted active tab / experiment gating / badge.
-2. Build page with hero score ring + 5 stat cards.
-3. Fetch sessions, MCP tool analysis, repo scan on load; show loading screen and error boundary.
-4. Implement client-side classifyWorkType with exact ordered regexes and 8 work-type cards with colors and percentages over classifiedTotal.
-5. Implement MCP SDLC map + parsing (`mcp_` prefix, first-underscore split), sort by calls, filter relevant, empty state.
-6. Implement backend `getSdlcToolAnalysis` (workspace/harness filter only, date ignored) and `getSdlcRepoScan` (workspace root resolution, `.github/agents`, `.github/copilot-setup-steps.yml`, `.github/copilot-instructions.md`, `.github/workflows`, `.github/aw`, `.git/config` remote, sorted by activity).
-7. Implement repo ordering (agentic first, top 20), card details, empty state.
-8. Implement score formula with thresholds and labels/colors; recommendations thresholds and max 5.
-9. Implement (or at least preserve contract for) `getSdlcGitHubData` RPC: validation, auth flow (`_auth_` probe, scopes repo/read:org), headers/versions, 4 GitHub endpoints and result mapping/fallback.
-10. Verify tests: `src/core/helpers.test.ts` (work type classification), `src/core/analyzer-dashboard.test.ts` (`getHourlyDistribution` by work type), `analyzer-workflows.test.ts` (workflow analyzer; relevant to orphan workflows page/Achievements tools metric).
+1. Add `sdlcTab` branch to `renderLevelUpPage` under tab id `sdlc` with label "Agentic SDLC"; ensure shell `fetchPage("level-up")` merges `getSdlcToolAnalysis` and `getSdlcRepoScan` with catch fallbacks.
+2. Implement `workTypeEntries` normalization (array/record, positive counts only) and the exact 0–70 score formula, labels, thresholds, and tones.
+3. Render the five stat cards, optional entry notice, work-type bar chart + sorted table with `formatPct` share, workflows summary + top-10 cluster table, all-MCP-server table, repo scan table, and conditional insights cards/intent table/alerts.
+4. Server: implement `getLevelUpData.workTypes` counting `request.workType` across filtered requests; expose `getSdlcToolAnalysis` (validate filter, `mcp_` prefix/first-underscore split, 25-key `SDLC_SERVER_MAP`, sort calls desc) and `getSdlcRepoScan` (workspace root collection + `scanWorkspaceRepo` markers/HEAD parsing).
+5. Register RPC handlers `getSdlcToolAnalysis` (validate filter) and `getSdlcRepoScan` (ignores input) in `src/index.ts` and declare them in `src/rpc.ts`.
+6. Verify: `tests/gui-pages.test.mjs` (chart labels/values sorted from mock `workTypes`, GitHub/Playwright, "TypeScript, Rust", "Prompt maturity", score tab render); `tests/coach-service.test.ts` (`workTypes: { docs: 1, other: 1 }`); `tests/extensions.test.ts` (repo scan returns configured root with git/branch/AGENTS.md/package.json; MCP array exists).

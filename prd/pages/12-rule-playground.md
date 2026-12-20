@@ -1,220 +1,146 @@
 # 12. Rule Playground
 
-> **Section:** Improve (docs weight 30; route exists in the webview router, but no link to it exists in the shipped sidebar — see "Business Rules and Edge Cases")
-> **Route key:** `rule-playground`
-> **Source files:** `src/webview/page-rule-playground.ts`, `src/webview/panel-rpc.ts` (`getFieldSchema`, `getFunctionCatalog`, `getMetricList`, `evaluateExpression`, `compileNlRule`, `saveRule`), `src/webview/panel-shared.ts`, `src/webview/shared.ts`, `src/webview/app.ts`, `src/webview/styles-pages.css`, `src/core/dsl/*`, `src/core/rule-compiler.ts`, `src/core/rule-engine.ts`, `src/core/rule-parser.ts`, `src/core/rule-rows.ts`, `src/core/types/rpc-types.ts`, `docs/content/improve/rule-playground.md`
-> **Host availability:** Available in the VS Code webview and the Copilot app canvas host (all RPCs used are served by shared `panel-rpc` handlers). The optional "From Description..." AI path falls back to a deterministic heuristic when the VS Code language-model API is unavailable (canvas always takes the fallback). Expression evaluation and reference browsing are local-only.
+> **Area:** Improve (sidebar group "Improve", linked directly as "Rule Playground")
+> **Route key:** `playground`
+> **Source files:** `gui/page-playground.ts`, `gui/app.ts`, `gui/data-types.ts`, `gui/shell-controller.ts`, `gui/format.ts`, `src/rpc.ts` (`getFieldSchema`, `getFunctionCatalog`, `getMetricList`, `evaluateExpression`, `compileNlRule`, `saveRule`), `src/index.ts`, `src/coach-service.ts` (`evaluateExpression`, `compileNlRule`, `getFieldSchema`, `getFunctionCatalog`, `getMetricList`), `src/core/dsl/*`, `src/core/rule-compiler.ts`, `src/core/rule-loader.ts`, `src/core/metric-engine.ts`, `src/core/metrics/*.metric.md`, `src/core/rule-parser.ts`, `src/extensions.ts` (`buildRuleCompilePrompt`), `src/llm.ts`, `tests/gui-pages.test.mjs`, `tests/coach-service.test.ts`, `tests/extensions.test.ts`
+> **Host:** OpenCode Desktop native GUI plugin. Expression evaluation and references are local; the "From Description" path calls the configured OpenCode model on explicit click with deterministic fallback.
 
 ## Overview
 
-The Rule Playground is an interactive scratchpad for the rule detection DSL. A user writes a filter expression (for example `messageLength < 30 AND messageLength > 0`), picks whether it runs over requests or sessions, and runs it against the user's real, currently filtered session data (date/workspace/harness filters from the shell). The page reports how many rows matched, the total row count, the match rate, and up to five sample text matches.
+Rule Playground is a scratchpad for the detection DSL. The user writes a filter expression, chooses **Requests** or **Sessions**, and runs it against the currently filtered local data. Results show matched/total rows, match rate, a raw `value` line when present, and up to 8 sample matches. A second flow turns a natural-language description into rule markdown, extracts its first `# Filter` section into the expression editor, and can save the generated markdown as a personal rule. A reference area lists fields, functions, and loaded metrics in collapsible tables (not clickable/searchable).
 
-A companion reference panel lists the fields, DSL functions, and loaded metric definitions so users can look up names and click to insert them into the expression. Users can also describe a pattern in natural language to generate starter rule markdown, then save it as a personal rule. The page is intended for prototyping DSL logic before promoting it into a rule in the Rule Editor / Anti-Patterns Rules tab.
+The page resets evaluation and compile results whenever the global filter (range/workspace) changes; the selected scope persists in memory. Navigation to Playground does not preserve a previously selected field from Data Explorer.
 
 ## Layout and Regions
 
-Desktop layout is a two-column grid (`1fr 300px`, gap 1.5rem) that collapses to one column below 900px. The left column stacks the header, expression editor, results, and a hidden save area. The right column is a scrollable reference panel (`max-height: 70vh`).
-
 ```
-+--------------------------------------------------------------------------------------+
-| Rule Playground                                                                      |
-| Test DSL expressions against your real data                                         |
-+------------------------------------------------------------+-------------------------+
-| [Filter Expression]                                        | [Fields] [Functions] [Metrics] |
-| +--------------------------------------------------------+ | +---------------------+ |
-| | messageLength < 30 AND messageLength > 0               | | | Search fields...    | |
-| +--------------------------------------------------------+ | | name  type  scope   | |
-| [Requests v] [Run] [From Description...]                  | | | description         | |
-| (error box, hidden until error)                            | | | ...                 | |
-|                                                            | | |                     | |
-| Results area:                                              | | |                     | |
-|  - placeholder: "Write an expression and click Run to see  | | |                     | |
-|    results"                                                | | |                     | |
-|  - loading spinner                                         | | |                     | |
-|  - 3 stat cards: Matched | Total | Rate                    | | |                     | |
-|  - "Sample Matches" list (up to 5)                         | | |                     | |
-|  - NL rule preview card (after From Description)           | | |                     | |
-|                                                            | | |                     | |
-| Save area (hidden until a run succeeds): [Save as Rule]    | | |                     | |
-+------------------------------------------------------------+-------------------------+
+Rule Playground
+Prototype detection expressions against your filtered local data
+Expression
+  [multiline expression editor]
+  Scope [Requests | Sessions]  [Run]
+  (loading / error / result / placeholder)
+From Description
+  [describe the pattern...] [Generate rule]
+  (loading / compile error / compiled card)
+Reference
+  ▸ Fields (N)
+  ▸ Functions (N)
+  ▸ Metrics (N)
 ```
-
-### Region List
-
-1. **Header** — `<h2>Rule Playground</h2>` and subtitle "Test DSL expressions against your real data".
-2. **Expression editor** — label "Filter Expression", 3-row monospace textarea, scope selector, Run and From Description buttons, inline error box.
-3. **Results area** — initially an empty-state message; replaced by a spinner, stats + examples, an NL compilation card, or a success message.
-4. **Save area** — hidden until an expression evaluation succeeds; contains "Save as Rule".
-5. **Reference panel** — three tabs (Fields, Functions, Metrics); Fields has a search box; all reference items are click-to-insert.
 
 ## Controls and Fields
 
-### Expression Editor and Results
+### Expression section
 
-| Field/Control | Type | Default | Options/Validation | Behavior/Notes |
-|---|---|---|---|---|
-| Filter Expression | Textarea (`#playground-expr`), monospace, resizable, `spellcheck=false` | Empty | Non-empty trimmed expression required; validated host-side by `validateExpression` (lexer/parser). No in-page syntax highlighting or autocomplete | Placeholder: `messageLength < 30 AND messageLength > 0`. Ctrl/Cmd+Enter runs the expression. Reference clicks insert text at the current selection. |
-| Scope | Select (`#playground-scope`) | `requests` (label "Requests") | `requests` (label "Requests"), `sessions` (label "Sessions") | Sent as `scope` to `evaluateExpression` and `compileNlRule`. Host `pickRows` treats `sessions` or `session` as session rows and anything else as request rows. For requests, rows are copied with each request's session `harness` and derived `humanTurn`. |
-| Run | Primary button (`#playground-run`, label "Run") | — | Ignored when expression is empty after trim | Calls `evaluateExpression` with `{ expr, scope, filter }` where `filter` is the shell's active date/workspace/harness filter. |
-| From Description... | Secondary button (`#playground-nl`) | — | Uses browser `window.prompt('Describe the pattern you want to detect:')`; cancelled/empty prompt returns silently | Calls `compileNlRule` with `{ prompt, scope }`; renders generated markdown preview and "Use This Rule". |
-| Error box | Div (`#playground-error`) | Hidden | Text content = error string | Shown on expression errors or NL compilation errors; hidden when a run starts. |
-| Save as Rule | Primary button (`#playground-save`) inside `#playground-save-area` | Area hidden | Visible after any successful evaluation | Calls `compileNlRule` with prompt = last evaluated expression and current scope, substitutes the expression into the generated markdown's `# Filter` section, then calls `saveRule`. |
-| Sample Matches | List of monospace text boxes | Hidden if no examples | Up to 5 examples | Each example is the first non-empty string among `messageText`, `workspaceName`, `sessionId`, truncated to 100 characters. |
-
-### Reference Panel
-
-| Field/Control | Type | Default | Options/Validation | Behavior/Notes |
-|---|---|---|---|---|
-| Reference tabs | Three buttons `.ref-tab` | Fields active | Fields, Functions, Metrics | Switches visible `.playground-ref-content` (`#ref-fields`, `#ref-functions`, `#ref-metrics`). |
-| Search fields... | Text input (`#ref-field-search`) | Empty | Case-insensitive substring match against the full text of each field item (name, type, scope, description) | Only present on the Fields tab; hides non-matching `.ref-item` rows. Does not affect the Functions/Metrics tabs. |
-| Field item | Clickable div `.ref-item[data-insert=<field name>]` | — | — | Shows field `name`, `type`, `scope`, `description`. Click inserts the raw field name at the textarea cursor. |
-| Function item | Clickable div `.ref-item[data-insert=<name>()>]` | — | — | Grouped under category headings (`<h4>`). Shows `signature` (in `<code>`) and `description`. Click inserts `name()` at the cursor. Functions without a category fall into `utility`. |
-| Metric item | Clickable div `.ref-item[data-insert=<filterExpr>]` | — | — | Shows metric `id`, `${name} (${scope})`, and `filterExpr`. Click inserts the metric's filter expression at the cursor. |
-
-### NL Compilation Result Card
-
-| Element | Format | Notes |
+| Control | Key / editor | Details |
 |---|---|---|
-| Badge | `LLM Generated` when `usedLlm === true`, else `Heuristic Template` | Badge is styled purple (`nl-badge`). |
-| Notes | `notes[]` strings joined with `\n` rendered in `.nl-notes` | Ledger of fallback reasons (e.g. "LLM unavailable: ...", "LLM produced invalid rule markdown; falling back to heuristic."). Hidden when empty. |
-| Markdown preview | `<pre class="nl-preview">` showing `markdown` verbatim | Max height 300px, scrollable. |
-| Use This Rule | Primary button (`#nl-use`) | Calls `saveRule({ markdown })`; on `saved.ok` replaces the results area with "Rule saved. Switch to Rule Editor to view it." No visible error path if save fails. |
+| Expression editor | `playgroundExpr` (shared Editor), field key `playground-expr-field` | Multiline, mono, line numbers, height 110, full width. Placeholder `messageLength < 30 AND messageLength > 0`. |
+| Scope segmented | key `playground-scope` | Items `requests` / `sessions` (`Requests` / `Sessions`); default `requests`; `setPlaygroundScope` normalizes anything else to `requests`. Sent as `scope` to `evaluateExpression` and `compileNlRule`. |
+| Run button | key `playground-run-button`, primary, icon `flask` | Disabled/loading while running. Calls `runExpression()`. |
+| Result area | Conditional | Loading → progress bar `Evaluating expression`; error → danger text (`runError ?? "Evaluation failed."`); result → result view; else weak text `Write an expression and click Run to see results.` |
 
-## Data Displayed
+`runExpression()`:
+- Trims expression; empty → `runStatus="error"`, `runError="Write an expression to run."`.
+- Sends `evaluateExpression({ expr, scope, filter })` where `filter` is `{fromDate?, workspaceId?}` from the global filter.
+- On `result.error` → error state (`runError = result.error`); otherwise stores result. A sequence counter `exprSeq` ignores stale responses.
 
-### Evaluation Result Cards
+Result view:
+- Stat cards: **Matched** (`result.matched ?? 0`), **Total** (`result.total ?? 0`), **Rate** (`resultRate(result)`), Rate tone `status-danger` when parsed rate > 30, else `status-success`.
+- `resultRate` precedence: non-empty `result.pct` string; else `formatPct(result.value)` when numeric; else `formatPct(result.ratio)` when numeric; else `formatPct(matched/total*100)` or `0%`. Note server returns `value` and `ratio` as the percent number (e.g. `33.3`), so `formatPct(33.3)` renders `33.3%`.
+- If `result.value` is not null/undefined: mono weak text `Value: <JSON.stringify(value) if object else String(value)>`.
+- Examples: heading `Sample Matches` + up to 8 `• <example>` bullets; if none, `No sample matches returned.`
 
-| Card | Value | Formatting / Rule |
+Backend `evaluateExpression(expr, scope, filter)`:
+- Empty trimmed expression → `{ok:false, value:null, matched:0, total:0, error:"Empty expression"}`.
+- `validateExpression` (lexer/parser) failure → error message.
+- Rows: `scope === "sessions" || scope === "session"` uses filtered sessions; otherwise `toRuleRequestRows(filteredRequests, sessionMap)` copies requests with session `harness` and derived `humanTurn`.
+- Compiles with `compileFilter(expr)`; row evaluation errors return false (non-match). `matched = rows.filter(fn).length`; `total = rows.length`; `ratio = matched/total` or 0; `pct = Math.round(ratio * 1000) / 10`.
+- Examples = first 5 matched rows mapped by `firstNonEmptyText(messageText, workspaceName, sessionId).substring(0, 100)`.
+- Returns `{ok:true, value:pct, matched, total, ratio:pct, examples}` or error object.
+
+### From Description section
+
+| Control | Key / editor | Details |
 |---|---|---|
-| Matched | `result.matched ?? 0` | `toLocaleString()` |
-| Total | `result.total ?? 0` | `toLocaleString()` |
-| Rate | `result.ratio` + `%` | One decimal percent (host rounds `matched/total * 100` with `Math.round(ratio * 1000) / 10`, e.g. `33.3%`, `100%`). Value color is red when `ratio > 30`, otherwise green (exactly 30 is green). |
+| NL input | `playgroundNl` (shared Editor), key `playground-nl-field` | Placeholder `Describe the pattern to detect…`; Enter submits (`compilePlaygroundRule`). |
+| Generate rule button | key `playground-compile-button`, outline | Disabled/loading while compiling. |
+| Compile states | Conditional | Loading view `Compiling rule`; error danger text `compileError`; compiled card when present. |
 
-Host evaluation semantics:
-- Empty trimmed expression → error `"Empty expression"`.
-- Lex/parse failure → error message from `validateExpression` (e.g. `Lex error at position …` / `Parse error at position …`).
-- `matched` = rows for which compiled filter evaluates truthy; runtime evaluation errors inside a row return `false` (no match), not an error.
-- `total` = number of rows in scope after applying the active date/workspace/harness filter.
-- `ratio` = `rows.length > 0 ? matched.length / rows.length : 0`, converted to a percentage to one decimal.
-- `examples` = first 5 matched rows mapped by `firstNonEmptyText(messageText, workspaceName, sessionId).substring(0, 100)`.
+`compilePlaygroundRule()`:
+- Empty prompt → `compileError="Describe the pattern first."`.
+- Calls `compileNlRule({ prompt, scope })` (no group/severity options from this page).
+- On error → `compileError=result.error`. On success stores `compiled = result` and extracts the first `# Filter` section from `result.markdown` with `/# Filter\s*\n([\s\S]*?)(?=\n#|$)/`; if non-empty body, sets the expression editor to that body.
+- Compiled card: badge `LLM Generated` (accent) if `usedLlm`, else `Heuristic Template` (subtle); **Use This Rule** button (`playground-use-rule-button`, small primary); notes rendered if array joined with space or non-empty string; markdown preview in markdown code block (wrapped, max 20 lines); `savedMessage` success text.
 
-### Reference Catalog Data
+`useCompiledRule()`:
+- Requires `compiled.markdown`; sets `savedMessage="Saving rule…"` and calls `saveRule({ markdown })` (no `ruleId`).
+- Sets `savedMessage` to `Rule saved to <filePath>` / `Rule saved.` when `ok`, else `result.error ?? "Save failed."` or thrown message. On success invalidates `rules` page. The page renders `savedMessage` with success color regardless of whether it contains an error string.
+- Save backend follows Rules page semantics: parse-validate, write personal rules dir (or existing personal/project path when `ruleId` provided), queue pending trust entry, register in memory, reject invalid markdown. Rules from heuristic compilation have no detect block, so they parse/save but never trigger until edited to add detection logic.
 
-- **Fields** come from `FIELD_SCHEMA` (40 entries: 29 request, 10 session, 1 both). Each item displays `name`, `type` (`number | null`, `string`, `boolean`, `string[]`, `object`, `object[]`), `scope` (`request`, `session`, `both`), and `description`. See `appendix/rule-dsl-and-rules.md` §4 for the complete table.
-- **Functions** come from `FUNCTION_CATALOG` (39 entries) with `name`, `signature`, `description`, `category` (`string`, `math`, `date`, `array`, `object`, `utility`). The visible catalog is smaller than the interpreter's actual dispatch table (89 functions). See appendix §5.
-- **Metrics** come from `getMetricList()` → `getAllMetrics()` for every loaded `.metric.md` across built-in/personal/project layers: `id`, `name`, `scope` (`requests` or `sessions`), `tags`, `filterExpr`, `aggregationExpr`, `source` (`built-in`, `personal`, `project`). The UI displays only id, name, scope, and filter expression; clicking inserts `filterExpr`.
+`compileNlRule` backend:
+- Blank prompt → `{markdown:"", valid:false, usedLlm:false, notes:[], error:"Empty prompt"}`.
+- If an LLM generator exists, sends `buildRuleCompilePrompt(prompt, options)` through `generateCoachText` (secrets redacted). Extracts fenced markdown or raw text; if it contains `---` and `parseRule` accepts it, returns `{markdown, valid:true, usedLlm:true, notes:["Generated by configured OpenCode model."]}`. Errors or invalid output fall through to fallback with no retry loop.
+- Fallback calls `compileNaturalLanguageRule(prompt, options)`: attempts a legacy optional model import (unavailable in the OpenCode host, returns null), then `compileHeuristic`: id slug from prompt (max 40 chars, fallback `custom-rule`), name prompt truncated to 60 chars, group guessed (`session-hygiene` for session/long/mega/cancel/night/weekend/abandon, `code-review` for code/review/accept/copy/paste/language/markdown, `tool-mastery` for model/tool/skill/instruction/command/premium, else `prompt-quality`), severity `medium`, scope guessed (`sessions` for session/workspace/project else `requests`), thresholds/expressions by simple keywords (short/lazy/brief/terse, cancel, night/late, weekend, no file/context/reference, long/mega, tool/agent, generic fallback). Returns markdown with frontmatter and sections `# Description`, `# Filter`, `# Trigger`, `# When Triggered`, `# How to Improve`, `# Examples`, `# Test Cases` — no `# Detection Logic`/```detect block; `valid` is `!!parsedRule`, `usedLlm:false`, `notes` from fallback reasons.
 
-### NL Compilation Result
+### Reference section
 
-`compileNlRule` returns `{ markdown, valid, usedLlm, notes }` (wire type unknown; page consumes `{ error?, markdown?, usedLlm?, notes? }`). `valid` is `!!result.rule` after `parseRule(markdown)` and is not displayed. When the LLM path fails, `markdown` is still the heuristic template (unless the error occurred unexpectedly), `usedLlm=false`, and `notes` explains the fallback.
+Three collapsibles, all closed by default; toggles persisted in `ctx.ui.playground.refs` via `toggleRefPanel`.
 
-## Interactions
+| Panel | Key / badge | Columns | Empty message |
+|---|---|---|---|
+| Fields | `ref-fields`, badge count | Field (mono), Type, Scope, Description | `No field schema loaded.` |
+| Functions | `ref-functions`, badge count | Function (mono), Signature (mono), Category (default `utility`), Description | `No function catalog loaded.` |
+| Metrics | `ref-metrics`, badge count | Metric (name or id), Scope, Filter (mono), Aggregation (mono), Source | `No metric definitions loaded.` |
 
-### Page Load
+Reference data loaded by shell in parallel:
+- `getFieldSchema {}` → `VISIBLE_FIELD_SCHEMA` = `FIELD_SCHEMA` minus `harness` (39 fields: 29 request, 10 session). Each item has `name, type, description, scope, example?`.
+- `getFunctionCatalog {}` → `FUNCTION_CATALOG` (39 entries) with `name, signature, description, category` (`string|math|date|array|object|utility`).
+- `getMetricList {}` → loaded metrics from `getAllMetrics()` mapped to `{id, name, scope, tags, filterExpr, aggregationExpr, source}`. Includes built-in `src/core/metrics/*.metric.md` (10) plus trusted personal/project metrics.
+- `getMetricPrimitives {}` exists server-side (`METRIC_PRIMITIVES`) but is not called by this page.
 
-- On route render, the page fires three parallel RPCs: `getFieldSchema`, `getFunctionCatalog`, `getMetricList`. It uses `?.fields ?? []`, etc., so a missing collection renders an empty list.
-- The reference panel renders the full field list in schema order (request fields first, then session/derived), function groups in catalog order, and metrics in registry order.
-- Initial state: expression empty, scope Requests, results area shows "Write an expression and click Run to see results", error hidden, save area hidden. There is no field-detail or saved-expression persistence; navigating away and back resets the page.
-- Changing the shell's workspace or harness filter re-renders the current page (`renderRulePlayground(content, currentFilter)`), resetting editor and results.
+## RPC Summary
 
-### Scenario: Run Expression
+| RPC | Trigger | Input | Output / notes |
+|---|---|---|---|
+| `getFieldSchema` | Page load (shell) | `{}` | array of visible field info (`harness` omitted) |
+| `getFunctionCatalog` | Page load (shell) | `{}` | array of function info |
+| `getMetricList` | Page load (shell) | `{}` | array of metric definitions |
+| `evaluateExpression` | Run | `{expr, scope, filter}` | `{ok, value, matched, total, ratio, examples?, error?}`; `value`/`ratio` are percent numbers |
+| `compileNlRule` | Generate rule / Save | `{prompt, group?, severity?, scope?}` | `{markdown, valid, usedLlm, notes, error?}` |
+| `saveRule` | Use This Rule | `{markdown}` (no ruleId) | `{ok, filePath?, error?}` |
 
-| Step | Detail |
-|---|---|
-| Trigger | Click **Run** or press Ctrl/Cmd+Enter inside the textarea. |
-| Validation | Trimmed expression must be non-empty (empty returns immediately with no feedback). Host validates syntax via `validateExpression`. |
-| Behavior | Error box hidden; results area replaced with a spinner; RPC `evaluateExpression` with `{ expr, scope, filter }`. |
-| Success | Renders Matched/Total/Rate stat cards; renders "Sample Matches" if `examples.length > 0`; shows the Save area. |
-| Failure (`result.error`) | Error box shows message; results area cleared; Save area hidden. |
-| Failure (RPC rejection/timeout) | Not caught in the page handler; webview RPC timeout is 120,000 ms for non-LLM methods (`RPC_TIMEOUT_MS`). |
+Filter input is the flat global wire filter `{fromDate?, workspaceId?}`; the server's `validateDateFilter` accepts both `{filter:{...}}` and flat objects and validates real `YYYY-MM-DD` dates.
 
-### Scenario: From Description (Natural Language Rule Generation)
+## States, Edge Cases, and Semantics
 
-| Step | Detail |
-|---|---|
-| Trigger | Click **From Description...**. |
-| Prompt | Browser prompt asks "Describe the pattern you want to detect:". Cancel or empty aborts. |
-| Behavior | Shows spinner in results area; calls `compileNlRule({ prompt, scope })`. |
-| Success | Extracts the first `# Filter` section from returned markdown using `/# Filter\s*\n([\s\S]*?)(?=\n#\|$)/` and puts its trimmed body into the expression textarea (if present). Renders badge, notes, markdown preview, and **Use This Rule**. |
-| Failure (`result.error`) | Error box shows message and handler returns (previous results area content remains replaced by the spinner). |
-| Save step | Click **Use This Rule** → `saveRule({ markdown })`. If `saved.ok`, results area is replaced with "Rule saved. Switch to Rule Editor to view it." |
+- Filter change clears expression results, compiled card, errors, and save message (`resetPlaygroundResult`), but does not clear the expression/NL text or selected scope.
+- Empty expression is a local error without an RPC; empty NL prompt is also local. RPC results with `error` are shown inline; thrown RPC errors become error text.
+- Rate coloring is a display heuristic (>30% danger), independent of trigger semantics.
+- Sample matches are up to 5 from server; UI can render up to 8.
+- `compileNlRule` can produce markdown missing `# Detection Logic`; Playground still extracts `# Filter` and can save it. No local validation blocks saving such markdown.
+- Reference panel tables render in server order; no source/brand labels are shown. `harness` is intentionally absent from the visible field schema, though request rows still carry it internally for rule evaluation.
+- Request rows include derived `humanTurn`; session rows expose raw `Session` fields (`requestCount`, `sessionId`, etc.).
 
-### Scenario: Save Expression as Rule
+## Privacy / Network / LLM
 
-| Step | Detail |
-|---|---|
-| Trigger | Click **Save as Rule** (visible after a successful evaluation). |
-| Behavior | Calls `compileNlRule({ prompt: lastExpr, scope })`; if markdown is returned, replaces the first `# Filter` section content (regex `/# Filter\s*\n[\s\S]*?(?=\n#\|$)/`) with `# Filter\n${lastExpr}`, then calls `saveRule({ markdown })`. |
-| Success | Save area renders green "Rule saved." |
-| Notes | Only `lastExpr` (the last expression actually run, not unrun edits) is saved. `compileNlRule` is reused as a markdown scaffolder even though the typed expression is passed as the prompt. No `error`, `!ok`, or invalid-markdown feedback is rendered. |
+- DSL evaluation, field/function/metric inspection, and rule saving are local-only.
+- "Generate rule" is the only network/model action on this page: it calls `compileNlRule`, which sends the user's description to the configured OpenCode model only when available (prompt redacted through `generateCoachText`). If model generation fails or is unavailable, it falls back to the heuristic compiler and labels the result `Heuristic Template`; nothing retries in the background.
+- No telemetry, no background network, no file writes except explicit `saveRule` to `~/.ai-engineer-coach/rules/`.
 
-### Reference Panel Interactions
+## Deferred / Upstream-Only
 
-- **Tab switch:** clicking a `.ref-tab` clears all active states, activates the clicked tab, and shows only `#ref-<tabName>`.
-- **Click to insert:** each `.ref-item[data-insert]` replaces the textarea selection (`selectionStart`..`selectionEnd`) with its `data-insert` value, focuses the textarea, and places the caret after the inserted text. Works for Fields, Functions, and Metrics.
-- **Field search:** `input` event lowercases the query and compares against each `#ref-fields .ref-item`'s entire `textContent`; non-matches get `display:none`. No search on Functions or Metrics.
+- Keyboard shortcut Ctrl/Cmd+Enter to run; current Run is button-only.
+- Reference panel field search, grouped function headings, and click-to-insert (inserting field name / `name()` / metric filter expression at cursor).
+- "Save as Rule" directly from an evaluated expression; current save only saves compiled markdown from **Use This Rule**.
+- DSL Reference modal/tabs on this page (the page has only Fields/Functions/Metrics collapsibles; no parser coverage/search or metric primitives UI).
+- LLM retry/validation loop, prompt viewer, output schema/notes display parity; heuristic output still lacks a ```detect block.
+- Persisted expression/page state across navigation (only global filter-triggered reset exists) and direct handoff from Data Explorer with field/expression preload.
 
-### No Modals/Drawers
+## Recreation Checklist / File Map
 
-The page has no modal or drawer. The only browser prompt is `window.prompt` for NL descriptions. (The Rule Editor / Anti-Patterns page hosts the **DSL Reference** modal; this page does not, despite docs claiming it is accessible from the Playground.)
-
-## API and Data Dependencies
-
-| Host RPC / analyzer method | Trigger | Params | Returns | Notes |
-|---|---|---|---|---|
-| `getFieldSchema` (`panel-rpc` → `FIELD_SCHEMA`) | Page load | none | `{ fields: FieldInfo[] }` | Static schema; 40 fields. |
-| `getFunctionCatalog` (`panel-rpc` → `FUNCTION_CATALOG`) | Page load | none | `{ functions: FunctionInfo[] }` | Static catalog; 39 functions (subset of interpreter dispatch). |
-| `getMetricList` (`panel-rpc` → `getAllMetrics()`) | Page load | none | `{ metrics: Array<{ id, name, scope, tags, filterExpr, aggregationExpr, source }> }` | Includes metrics from all loaded layers. |
-| `evaluateExpression` (`panel-rpc` → `Analyzer.filterRequests`, `filterSessions`, `getRequestSessionMap`) | Run / Ctrl+Enter | `{ expr: string, scope: string, filter?: DateFilter }` | Success: `{ matched, total, ratio, examples }`; error: `{ error: string }` | Uses `validateExpression`, then `compileFilter`. `pickRows` copies request rows via `toRuleRequestRows` (adds `harness`, `humanTurn`). Date/workspace/harness filter validated by `validateDateFilter`. |
-| `compileNlRule` (`panel-rpc` → `compileNaturalLanguageRule` in `core/rule-compiler.ts`) | From Description, Save as Rule | `{ prompt: string, scope?: string, group?: string, severity?: string }` | `{ markdown, valid, usedLlm, notes }` or `{ error: 'Empty prompt' }` | Not in webview `LLM_METHODS`, so RPC timeout is 120s. LLM path calls VS Code LM directly without the panel-llm timeout/retry wrapper. |
-| `saveRule` (`panel-rpc`) | Use This Rule, Save as Rule | `{ markdown: string, ruleId?: string }` | `{ ok: boolean, filePath?: string, error?: string }` | Parses with `parseRule`; fails with `{ok:false}` if blank or unparseable; writes to personal rules dir (`~/.ai-engineer-coach/rules/<safe-id>.md`) after path allowlist check; registers in memory as personal via `createRuleFromMarkdown`; does NOT persist trust approval. |
-| `getMetricPrimitives` (`panel-rpc` → `METRIC_PRIMITIVES`) | Not called by this page | none | `{ primitives: MetricPrimitive[] }` | Available RPC; documented as part of Playground feature set but unused in page code. |
-| `getParserCoverage` / `getParserPreview` (`panel-rpc` → `Analyzer` / `DashboardAnalyzer`) | Not called by this page | none / `{ focusField?: string }` | `ParserCoverageData` / `ParserPreviewData` | Used by the DSL Reference modal on Anti-Patterns, not this page. |
-
-Filter object fields (shell): `fromDate?`, `toDate?`, `workspaceId?`, `harness?` (`DateFilter`). `validateDateFilter` also accepts legacy `workspace` as alias for `workspaceId`; invalid types are ignored.
-
-## Page Relationships
-
-- **Inbound:**
-  - Docs link Rule Playground from Improve/Features index pages and from the Rule Editor docs.
-  - Data Explorer has an "Open in Playground" button that calls `document.querySelector('[data-page="rule-playground"]')?.click()`.
-  - The E2E harness (`tests/e2e/harness.html`) includes an Explore-group nav link `data-page="rule-playground"`.
-  - No link exists in the shipped dashboard sidebar (`src/webview/dashboard-shell.ts`), so in the packaged webview there is no normal navigation entry.
-- **Outbound:** None via page controls. Success messages tell the user to switch to the Rule Editor (Anti-Patterns → Rules tab, route `anti-patterns`/`rule-editor`) to view the saved rule; no button navigates there.
-- **Data coupling:** Uses the analyzer's live loaded sessions and the shell's active `DateFilter`. Saving a rule writes a markdown file under the personal rules directory and updates the in-memory rule registry (personal source) so the rule appears in the Rule Editor list after reload. Trust approval remains pending for future sessions (see appendix §1). Changing shell filters rerenders and resets the page.
-
-## Business Rules and Edge Cases
-
-- **Not linked in shipped navigation:** `dashboard-shell.ts` contains Observe/Measure/Improve groups only; `data-explorer` and `rule-playground` links exist only in `tests/e2e/harness.html`. Docs pages still describe both features. A reimplementation should decide whether to expose them in nav; the route keys are `rule-playground` and `data-explorer`.
-- **Docs vs code discrepancies:**
-  - Docs say "Hit **Evaluate**"; the button is labelled **Run**.
-  - Docs say results "stream back"; the UI waits for one RPC response and shows a spinner.
-  - Docs say the Playground exposes metric primitives; the page shows `getMetricList()` (loaded `.metric.md` metrics), not `METRIC_PRIMITIVES`.
-  - Rule Editor docs say the **DSL Reference** modal is accessible from both Rule Editor and Rule Playground; `page-rule-playground.ts` has no DSL Reference button or modal (only Fields/Functions/Metrics tabs).
-- **NL compiler output vs runtime pipeline:** `compileNlRule` system prompt (in `rule-compiler.ts`) asks the LLM for `# Filter` and `# Trigger` sections (plus frontmatter, Description, When Triggered, How to Improve, Examples, Test Cases), with no `# Detection Logic` / ```` ```detect ```` block. The runtime detector pipeline (`rule-pipeline.ts`) reads only the ```` ```detect ```` block from `# Detection Logic`. The heuristic fallback likewise emits only `# Filter`/`# Trigger`. Therefore a rule saved directly from Playground NL output has no `match:`/`check:` and never triggers until edited in the Rule Editor to add a detect block. The Playground does extract the `# Filter` expression into the editor, so the user can prototype it there; re-running "Save as Rule" still uses the same compiler output with no detect block.
-- **Two different LLM paths:** Playground uses `compileNaturalLanguageRule` (`rule-compiler.ts`) which asks VS Code LM for markdown and parses it; it has no validation/retry loop and no `panel-llm` timeout/redaction wrapper. Rule Editor's **Generate** uses `generateRule` (`panel-rpc.ts`), which uses `GENERATE_RULE_SYSTEM_PROMPT` + `DSL_CHEATSHEET`, validates required fields/sections/detect lines, retries once with feedback (2 attempts total), and falls back to `ruleTemplate` on error. See appendix §8.
-- **Host gating / LLM unavailability:** In the VS Code host, `compileLlm` returns `null` when `vscode.lm` is missing, no Auto model (`{vendor:'copilot', id:'auto'}`) is available, or the response has no code fence and no `---`; in those cases `compileNaturalLanguageRule` falls back to `compileHeuristic` with `usedLlm: false` and a note (e.g. "LLM unavailable: ..." or "LLM produced invalid rule markdown; falling back to heuristic."). In canvas host, `require('vscode')` fails/absent, so it always uses the heuristic. The page renders the badge accordingly. Privacy: NL description is sent to GitHub Copilot's Auto model only when the user explicitly invokes From Description/Save as Rule; parsing/evaluation stays local. `rule-compiler.ts` does not prepend `UNTRUSTED_DATA_GUARD` or redact secrets (unlike `panel-llm.callLlm`).
-- **Save path & trust:** `saveRule` uses `resolveRuleFilePath`: if `ruleId` names an existing personal/project rule with a sourceFilePath, overwrite it; otherwise write to `getPersonalRulesDir()` (`~/.ai-engineer-coach/rules/`) as `<sanitized id>.md` (id lowercased? No: `parsed.id.replaceAll(/[^a-zA-Z0-9_-]+/g, '-')`, trimmed of leading/trailing `-`, fallback `custom-rule`). It refuses paths outside allowed rules dirs. It does not auto-approve the file for future loads, so on extension restart the file is pending review.
-- **Empty/error/loading states:**
-  - Empty expression on Run: silent no-op (spinner not shown, previous results remain).
-  - Error box hidden on new run; results cleared on error.
-  - Results spinner is a CSS `.loading-spinner`; no cancellation.
-  - NL "From Description" error path leaves results area as spinner (only error box is shown and save area state is unchanged).
-  - `saveRule` failures are silently ignored in both save paths (`saved.ok` checked; otherwise nothing rendered).
-- **Accessibility/keyboard:** Ctrl/Cmd+Enter in the textarea runs the expression. Reference items are `div`s with click handlers, not focusable buttons (no tabindex/role/keyboard handlers). Tabs are `<button>` elements. Error box is not `aria-live`. No evidence of additional keyboard shortcuts or focus management beyond textarea focus after insert.
-- **Data scoping:** Request scope uses `toRuleRequestRows`, so rules/expressions see derived `harness` and `humanTurn`; session scope exposes raw `Session` fields. `scope` sent as `requests`/`sessions` only from this page.
-- **Performance/security:** DSL evaluation budget is 5,000,000 AST steps and max depth 500 (see appendix §11); regex patterns compiled through safe-regex guard. `evaluateExpression` parses per run and filters all rows in scope synchronously in the host handler.
-
-## Recreation Checklist
-
-- [ ] Add route case `rule-playground` rendering `RulePlayground` page with current `DateFilter`.
-- [ ] On load, call `getFieldSchema`, `getFunctionCatalog`, `getMetricList` in parallel; render reference tabs Fields/Functions/Metrics with grouped functions.
-- [ ] Provide textarea (placeholder `messageLength < 30 AND messageLength > 0`), scope select (`requests`/`sessions`), Run, From Description..., hidden error box, hidden Save as Rule area, placeholder results text.
-- [ ] Implement Run via `evaluateExpression({expr, scope, filter})`; show spinner; on error display error, clear results, hide save; on success show Matched/Total/Rate (red rate when >30, green otherwise, one-decimal percent) and up to 5 sample matches, show Save area.
-- [ ] Wire Ctrl/Cmd+Enter to run.
-- [ ] Implement From Description using a prompt and `compileNlRule`; extract `# Filter` body into the textarea; render badge (`LLM Generated`/`Heuristic Template`), notes, markdown preview, Use This Rule → `saveRule`.
-- [ ] Implement Save as Rule: compile with last expression as prompt, replace `# Filter` section with the expression, `saveRule`, show "Rule saved." on success.
-- [ ] Implement click-to-insert for all reference items at textarea selection and case-insensitive field search on the Fields tab; tab switching.
-- [ ] Preserve host fallbacks: heuristic template when LLM unavailable; path allowlist; personal rules directory write; no auto-approval.
-- [ ] Include tests covering `evaluateExpression` request/session scope, `harness`/`humanTurn` visibility, filter propagation, and save path (see `src/webview/panel-rpc.test.ts`).
-- [ ] Decide navigation exposure (shipped sidebar currently omits the link; docs/E2E harness include it) and optionally align docs (Run vs Evaluate, DSL Reference access, metric primitive list, streaming claim).
+- [ ] Register page id `playground`, label "Rule Playground", group "Improve", icon `flask`; fetch `getFieldSchema`, `getFunctionCatalog`, `getMetricList` in `shell-controller.ts`.
+- [ ] Implement `renderPlaygroundPage` with expression editor, Requests/Sessions segmented scope, Run, result states/cards/examples, NL compile card with `Use This Rule`, and three reference collapsibles.
+- [ ] Implement actions in `app.ts`: sequence-guarded `runExpression`, `compilePlaygroundRule` (extract `# Filter` into expression editor), `useCompiledRule` (save + invalidate rules), `toggleRefPanel`, scope setter, reset on filter change.
+- [ ] Backend: expose `evaluateExpression` using `validateExpression`/`compileFilter`, `pickRows`, `toRuleRequestRows`; expose schema/function/metric list and `compileNlRule` with LLM + heuristic fallback; reuse trust-aware `saveRule`.
+- [ ] Tests: compile fills expression and shows title/notes, Use This Rule calls saveRule, reference collapsibles toggle and show field names, expression evaluation in requests/sessions with harness field, heuristic fallback and empty prompt (`tests/gui-pages.test.mjs`, `tests/coach-service.test.ts`).

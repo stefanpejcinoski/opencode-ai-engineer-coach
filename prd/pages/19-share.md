@@ -1,206 +1,200 @@
 # 19. Share
 
 > **Section:** Level Up → Share tab
-> **Route key:** `level-up` (Level Up shell tab id `share`, experiment key `shareCard`)
-> **Source files:** `src/webview/page-peers.ts`, `src/webview/page-experiments.ts`, `src/webview/app.ts`, `src/webview/capabilities.ts`, `src/webview/shared.ts` (`rpc`, `formatNum`), `src/webview/panel.ts` (`openExternal`), `src/webview/panel-shared.ts` (`isSafeExternalHttpsUrl`), `src/core/analyzer-dashboard.ts` (`getCalendarActivity`), `src/core/analyzer-timeline.ts` (`getWorkLifeBalance`), `src/core/analyzer-flow.ts` (`getFlowState`), `src/core/analyzer-production.ts` (`getCodeProduction`), `tests/e2e/share.spec.ts`, `docs/content/level-up/share.md`
-> **Host availability:** VS Code webview only; part of Level Up, gated on host capability `llm: true` (nav hidden and route redirected when `llm` false; canvas hides Level Up and has stub `exportSummary: () => ({ok:false,cancelled:true})`). The Share card itself uses only local analyzer RPCs and no LLM; the Export Summary action writes local files via native dialog. Social buttons open external https URLs through the host.
+> **Route key:** `level-up` (Level Up tab id `share`)
+> **Source files:** `packages/opencode-plugin/gui/page-levelup.ts` (`shareTab`), `gui/app.ts` (`exportShareCard`, `copyText`), `gui/format.ts` (`buildShareSummary`, `dedupeLanguages`, `formatNum`), `gui/shell-controller.ts` (`fetchPage` case `level-up`), `gui/host.ts` (system/toast adapter), `src/coach-service.ts` (`getLevelUpData`, `exportShareCard`), `src/share-card.ts` (`ShareCardData`, `buildShareCardPng`, internal PNG encoder), `src/index.ts`, `src/rpc.ts`, `tests/gui-pages.test.mjs`, `tests/extensions.test.ts`.
 
 ## Overview
 
-The Share tab generates a visual, canvas-rendered stats card ("Agentic Engineering Stats") summarizing local AI coding activity for the current sidebar filter. Users can download the card as PNG, copy it to the clipboard, export a Markdown + JSON summary, and open prefilled social-share intents for X, LinkedIn, Reddit, and Hacker News.
+The Share tab displays a native text/stat card summarizing local OpenCode usage for the active global filter, a copyable Markdown-ish summary text block, and a **Copy summary** action plus a **Download PNG card** action. The PNG is generated server-side in pure TypeScript and saved by the server into a local folder (`~/Downloads` by default). The GUI itself never draws a canvas; the on-screen card is a `ui.frame` built from `statCard` components.
 
-Level Up shell context: tabs Learning / Achievements / SDLC / Share; persisted `activeLabTab`; experiment flags `achievements`, `learning`, `sdlc`, `shareCard` default true; Share has no numeric badge; disabled tab shows enable card + OFF badge.
+There are **no social share buttons, no clipboard image copy, no URL opening, no Export Summary button, no folder picker/dialog, and no current-streak calculation** in this tab. All data comes from the already-fetched `getLevelUpData` page payload; PNG export recomputes the filtered metrics through the `exportShareCard` RPC. No model or network calls occur.
+
+### Level Up shell context (shared)
+
+- Header "Level Up" / "Grow your agentic engineering practice"; pill tabs `levelup-tabs`: Learning, Achievements, Agentic SDLC, Share; `levelTab` persisted in host Preferences (`ai-engineer-coach.preferences.v1`), default `learning`.
+- Page load fetches `getLevelUpData({filter})` plus SDLC calls (with empty-array catch fallbacks) via `shell-controller`; merged payload drives Share. Page-level loading `Loading Level Up`; page-level error view + **Retry** if `getLevelUpData` fails.
+- Global filter: range (`7d`/`30d`/`90d`/`all`, default `30d`) + optional workspace; wire filter contains `fromDate` (unless `all`) and `workspaceId`.
+- Level Up is not gated on `capabilities.llm`; Share works with LLM off.
 
 ## Layout and Regions
 
 ```
-┌──────────────────────────────────────────────────────────────────────────────┐
-│  ┌────────────────────────────────────────────────────────┐                  │
-│  │  Agentic Engineering Stats   [🔥 12d]                  │  (canvas 600×280)│
-│  │  Since 2026-01-04 · 42 active days                     │                  │
-│  │  AI Lines of Code   Sessions   Flow Score              │                  │
-│  │  Requests           Best Streak Active Days            │                  │
-│  │  Top Languages  [TypeScript] [Python] [Shell] ...      │                  │
-│  │  ai-engineer-coach  github.com/microsoft/...  2026-…   │                  │
-│  └────────────────────────────────────────────────────────┘                  │
-│                                                                              │
-│  [↗ Download PNG]  [📋 Copy]  [↗ Export Summary]                             │
-│                                                                              │
-│  [𝕏 Post]  [in LinkedIn]  [Reddit]  [Y Hacker News]                          │
-│                                                                              │
-│  (toast message, hidden by default, shown ~2.5 s)                            │
-└──────────────────────────────────────────────────────────────────────────────┘
+Level Up                                  [Learning] [Achievements] [Agentic SDLC] [Share]
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│ ┌ Agentic Engineering Stats  [12d streak] ┐                                            │
+│ │ Since 2026-12-01 · 2 active day(s)       │                                            │
+│ │ [AI Lines of Code] [Sessions] [Flow Score]                                              │
+│ │ [Requests] [Best Streak] [Active Days]   │                                            │
+│ │ Top Languages  [ts] [TypeScript] [py]    │                                            │
+│ └──────────────────────────────────────────┘                                            │
+│ [Copy summary] [Download PNG card]                                                       │
+│ shareMessage (success) / shareError (danger)                                             │
+│ Summary Text                                                                             │
+│ ┌ markdown code block: buildShareSummary text ┐                                          │
+│ └──────────────────────────────────────────────┘                                         │
+└────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Regions:
-1. **Card canvas** (`#share-card-canvas`) inside `.share-card-wrap`; CSS width 600px, height 280px, backing store 1200×560 (2× DPR).
-2. **Actions row** (`.share-actions`): Download PNG, Copy, Export Summary.
-3. **Social row** (`.share-social`): X, LinkedIn, Reddit, Hacker News buttons.
-4. **Toast** (`#share-toast`, class `share-hint`, `display:none` initially), single shared element with text.
+`shareTab(ctx, d)` returns, in order:
+1. Card `ui.frame` (`direction: col`, gap 10, pad 16, fill `surface-1`, border `border-weak`, radius 10, minW 320):
+   - Title row: text **"Agentic Engineering Stats"** (18px semibold strong) and, only if `maxStreak >= 7`, warning badge **`${maxStreak}d streak`**.
+   - Subtitle text: **`Since ${firstDay} · ${activeDays} active day(s)`** (12px weak).
+   - Row of 6 `statCard`s.
+   - Top Languages row: label "Top Languages" plus accent badges for `dedupeLanguages(byLanguage.labels, 5)`, or `"—"` when empty.
+2. Action row: `share-copy-button` and `share-download-button`.
+3. `levelUi.shareMessage` success line if present; `levelUi.shareError` danger line if present.
+4. Section **"Summary Text"** with `ui.code({ content: summaryText, language: "markdown", wrap: true, maxLines: 12 })`.
+
+No inputs exist on the tab; it reads the global filter and current Level Up payload.
 
 ## Controls and Fields
 
-No input fields. Page reads global sidebar filters (workspace, harness, date range) and renders read-only output.
-
-| Control (UI label) | Element id / class | Type | Default | Behavior / Notes |
+| Control | Key | Type | Default | Behavior |
 |---|---|---|---|---|
-| Download PNG | `#share-download-btn` (primary, share icon) | Button | Enabled | Creates `<a download="agentic-engineering-stats-{UTC YYYY-MM-DD}.png" href=canvas.toDataURL('image/png')>`, clicks it; toast **"Downloaded! Now share it."** |
-| Copy | `#share-copy-btn` (secondary, clipboard icon) | Button | Enabled | `canvas.toBlob(..., 'image/png')` → `navigator.clipboard.write([new ClipboardItem({'image/png': blob})])`; success toast **"Copied! Paste it anywhere."**; failure toast **"Copy failed — try downloading instead"** |
-| Export Summary | `#share-export-summary-btn` (secondary, share icon) | Button | Enabled | Calls RPC `exportSummary` with `{ filter: currentFilter }`. If result `cancelled` → silently returns (no toast). If `ok` true → toast **"Summary exported."**; if `ok` false → toast **"Export cancelled."**; on RPC throw → toast **"Export failed."** Host opens native folder picker and writes `.md` + `.json` (see [25-summary-export.md](./25-summary-export.md)) |
-| 𝕏 Post | `#share-x` (`.btn-social-x`) | Button | Enabled | Opens X intent URL via `rpc('openExternal', {url})`; failure toast **"Unable to open link right now."** |
-| in LinkedIn | `#share-linkedin` (`.btn-social-linkedin`) | Button | Enabled | First attempts to copy card PNG to clipboard (success toast **"Image copied! Paste it in your LinkedIn post."**; clipboard errors ignored), then opens LinkedIn share URL (failure toast as above) |
-| Reddit | `#share-reddit` (`.btn-social-reddit`) | Button | Enabled | Opens Reddit submit URL via `openExternal` |
-| Y Hacker News | `#share-hn` (`.btn-social-hn`) | Button | Enabled | Opens Hacker News submitlink URL via `openExternal` |
-| Card canvas | `#share-card-canvas` | Canvas | — | Drawn on load and on tab re-render; not keyboard focusable, no ARIA label/role/fallback text |
+| Copy summary | `share-copy-button` | Primary button, icon `copy` | Enabled; label **"Copy summary"**, or **"Copied summary"** once `uiState.copied["share-summary"]` is true | `onPress` calls `ctx.actions.copyText("share-summary", summaryText)`: `app.ts` ignores empty text, calls `options.system?.CopyText(text)` (OpenCode GUI `System` service), sets `copied[id] = true`, bumps revision. Flag is in-memory only and never reset by a timer; label stays "Copied summary" until app/window reload. No error handling/toast for clipboard failure. |
+| Download PNG card | `share-download-button` | Outline button, icon `download` | Enabled; disabled + `loading` while `uiState.level.shareStatus === "loading"` | `onPress` calls `ctx.actions.exportShareCard()`: sets status `loading`, clears `shareError`/`shareMessage`, calls RPC `exportShareCard` with `{ filter: wire() }`. On `result.ok`: status `done`; `shareMessage = result.path ? "PNG card saved to ${result.path}" : "PNG card exported."`; host toast success **"PNG card saved"** with description `result.path ?? "Share card exported"`. On `result.ok === false`: status `error`; `shareError = result.error ?? "Export failed."`. On RPC rejection: status `error`; `shareError = error message`. |
+| Share message / error | — | Text | — | `shareMessage` rendered `status-success` 11px wrapped; `shareError` rendered `status-danger` 11px wrapped. |
+| Summary text | — | `ui.code` | — | Read-only block showing exact `summaryText`. |
+
+`shareStatus`/`shareMessage`/`shareError` live in `uiState.level` memory (not host preferences); they persist across tab switches/filter changes until the next export starts or app reloads.
 
 ## Data Displayed
 
-### Inputs fetched (all with `filter`)
-`Promise.all` of 8 RPCs:
-1. `getStats(filter)` → `totalSessions`, `totalRequests`
-2. `getCodeProduction(filter)` → `summary.totalAiLoc`
-3. `getWorkLifeBalance(filter)` → `maxStreak` (nullable)
-4. `getFlowState(filter)` → `overallFlowScore`
-5. `getCodeProduction(filter)` again → `byLanguage.labels` (separate call, same data)
-6. `getDailyActivity(filter)` → `labels`, `values`
-7. `getAntiPatterns(filter)` → `patterns` (only count computed)
-8. `getCalendarActivity(filter)` → `days: [{date, requests, focusScore, dow}]`
+### Inputs from `getLevelUpData(filter)` payload
 
-### Derived values
+- `codeProduction.summary.totalAiLoc` → `totalAiLoc`
+- `codeProduction.byLanguage.labels` → `topLanguages` via `dedupeLanguages(labels, 5)`
+- `stats.totalSessions` → `sessions`
+- `stats.totalRequests` → `requests`
+- `workLifeBalance?.maxStreak ?? 0` → `maxStreak` (human-typed prompt streak; null WLB → 0)
+- `flowState?.overallFlowScore` → `flowScore = Math.round(asFiniteNumber(...))`
+- `dailyActivity.labels` / `dailyActivity.values` → `activeDays = values.filter(v => asFiniteNumber(v) > 0).length`; `firstDay = labels[0] ?? "Unknown"`
 
-| Value | Formula | Notes |
+`dedupeLanguages(labels, 5)`: trims labels, drops empty and `unknown`/`text`/`plaintext`/`other` (case-insensitive); canonical alias map `py/python3/pyw/pyi/pyx→python`, `ts/tsx→typescript`, `js/jsx→javascript`, `rb→ruby`, `rs→rust`, `cs→csharp`, `cpp/cxx→cpp`, `sh/bash/zsh→shell`, `yml→yaml`, `golang→go`, `kt→kotlin`; preserves first-seen original casing; max 5. Order comes from `byLanguage.labels` (analyzer returns languages sorted by AI LoC descending, top 15).
+
+### Card stat grid (6 `statCard`s, exact order)
+
+| Card label | Value | Tone |
 |---|---|---|
-| `totalLoc` | `codeProduction.summary.totalAiLoc` | Displayed `formatNum` (`>=1e6` → `X.XM`, `>=1e3` → `X.XK`, else rounded) |
-| `totalSessions` | `stats.totalSessions` | `formatNum` on card/social |
-| `totalRequests` | `stats.totalRequests` | `formatNum` on card; not in social text |
-| `currentStreak` | `computeCurrentStreak(calendar.days.map(date), calendar.days.map(requests))` | Counts calendar days with ≥1 **human-typed** prompt (Calendar uses `humanFilter`). Empty days/values → 0. Uses UTC day numbers: if gap between today (UTC) and last activity day > 1 → 0; then walks backward from last entry stopping when `values[i] <= 0` or calendar-day gap between consecutive labels ≠ 1; counts streak length. |
-| `bestStreak` (card data) | `Math.max(balance?.maxStreak ?? 0, currentStreak)` | `WorkLifeBalanceResult.maxStreak` counts human-typed prompts. |
-| `flowScore` | `flowState.overallFlowScore` | 0–100 average daily flow score from typed prompts. |
-| `activeDays` | `dailyActivity.values.filter(v => v > 0).length` | Based on **daily activity** (all turns), not calendar human-only data. |
-| `firstDay` | `dailyActivity.labels[0] ?? 'Unknown'` | First active day label in the filtered range (YYYY-MM-DD), not all-time necessarily. |
-| `topLanguages` | `deduplicateLanguages(codeByLang.byLanguage.labels).slice(0, 5)` | Dedup aliases preserving first-seen original casing: `py→python`, `ts→typescript`, `js→javascript`, `rb→ruby`, `rs→rust`, `cs→csharp`, `sh/bash/zsh→shell`, `yml→yaml`; comparison lowercased; output keeps original label string. |
-| `antiPatternCount` | `antiPatterns.patterns.length` | Computed and stored in ShareContext/cardData but **not displayed** on card or in share text/URLs. |
-| `dailyQuality` | `{labels:[], values:[]}` | Dead field in CardData, never drawn. |
+| AI Lines of Code | `formatNum(totalAiLoc)` | `status-success` |
+| Sessions | `formatNum(sessions)` | default |
+| Flow Score | `String(flowScore)` | `status-info` |
+| Requests | `formatNum(requests)` | `status-info` |
+| Best Streak | `${maxStreak}d` | `status-warning` |
+| Active Days | `String(activeDays)` | default |
 
-### Card rendering (`drawShareCard`)
+- Header streak badge appears only when `maxStreak >= 7` (`warning` variant), text `${maxStreak}d streak`; no color tiers.
+- Active Days uses all-turn daily activity (`values > 0`); Best Streak/maxStreak uses human-typed WLB data.
+- No Current Streak metric, no UTC streak walk, no active workspace, no anti-pattern count, no calendar activity, no daily quality data.
 
-Logical size W=600, H=280; canvas backing `canvas.width = 1200`, `canvas.height = 560`; CSS width `600px`, height `280px`; context scaled `2×`.
+### Summary text (`buildShareSummary`)
 
-- Background: linear gradient `#0d1117` → `#161b22` from (0,0) to (W,H), roundRect radius 16.
-- Border: stroke `#30363d`, lineWidth 1, roundRect inset 0.5 radius 16.
-- Accent bar: 24 px inset left/right, 4 px tall at top, horizontal gradient `#58a6ff` → `#3fb950` → `#bc8cff` (stops 0, 0.5, 1).
-- Title: bold 20px system sans, color `#e6edf3`, text **"Agentic Engineering Stats"** at (28, 36).
-- Streak badge (only if `currentStreak >= 7`): text `🔥 {currentStreak}d`; color `#ff4500` if ≥100, `#f85149` if ≥30, `#d29922` otherwise; pill at x = 28 + titleWidth + 10, y 22, height 20, radius 10, background color + `20` alpha; bold 12px text.
-- Subtitle: 12px `#8b949e`: `Since {firstDay} · {activeDays} active days` at (28, 56).
-- Stats grid (2 rows × 3 columns; colW = (W − 56)/3; rowH = 56; startY 72; value bold 26px at y+22, label 11px `#8b949e` at y+38):
-  | Position | Label | Value | Color |
-  |---|---|---|---|
-  | row 0 col 0 | AI Lines of Code | `formatNum(totalLoc)` | `#3fb950` |
-  | row 0 col 1 | Sessions | `formatNum(totalSessions)` | `#e6edf3` |
-  | row 0 col 2 | Flow Score | `String(flowScore)` | `#58a6ff` |
-  | row 1 col 0 | Requests | `formatNum(totalRequests)` | `#bc8cff` |
-  | row 1 col 1 | Best Streak | `{bestStreak}d` | `#d29922` |
-  | row 1 col 2 | Active Days | `String(activeDays)` | `#8b949e` |
-- Top Languages: label "Top Languages" 11px `#8b949e` at (28, langY+14) where `langY = startY + 2*rowH + 8`; pills starting x=126, y=langY+2, height 20, radius 10, text bold 10px, colors cycle `['#58a6ff','#3fb950','#d29922','#bc8cff','#f85149']` with `22` alpha background; pill width = textWidth + 14, gap 5; up to 5 languages (no wrap/clip if long). Note canvas font state for measuring language widths comes from the preceding label font (11px), then set bold 10px for drawing (minor width mismatch possible).
-- Footer (y = H − 14, 10px): left `#484f58` **"ai-engineer-coach"** at x=28; right `#484f58` current UTC date `new Date().toISOString().slice(0,10)` right-aligned at W−28; center `#58a6ff` **"github.com/microsoft/AI-Engineering-Coach"** centered.
+Exact lines joined with `\n`:
+```
+AI Engineer Coach — Agentic Engineering Stats
+AI Lines of Code: ${formatNum(aiLoc)}
+Sessions: ${formatNum(sessions)}
+Requests: ${formatNum(requests)}
+Longest streak: ${asFiniteNumber(maxStreak)}d
+Flow score: ${Math.round(asFiniteNumber(flowScore))}
+Top languages: ${topLanguages.join(", ") || "—"}
+```
+`formatNum`: non-negative ≥1e9 → `X.XB`, ≥1e6 → `X.XM`, ≥1e3 → `X.XK`, else rounded integer; negative → rounded string; non-finite → `"0"`.
 
-### Social share text and exact URLs
+### PNG export backend (`CoachService.exportShareCard(filter)`)
 
-`REPO_URL = 'https://github.com/microsoft/AI-Engineering-Coach'`.
+- Handler `src/index.ts` validates input with `validateDateFilter(input)` (accepts `{filter}` or flat; invalid real calendar dates throw). `CoachService` method also validates.
+- Recomputes from the analyzer (not from GUI payload): `getStats(f)`, `getCodeProduction(f)`, `getWorkLifeBalance(f)`, `getFlowState(f)`, `getDailyActivity(f)`.
+- `topLanguages` for PNG: pairs `byLanguage.labels[i]` with `aiLoc[i] + userLoc[i]`, excludes labels `"unknown"` and `"text"`, sorts by combined total descending, slices **5**, maps labels (no alias deduplication). This can differ from the GUI card's `dedupeLanguages` result.
+- Calls `buildShareCardPng({ aiLoc: summary.totalAiLoc, sessions: totalSessions, requests: totalRequests, maxStreak: wlb?.maxStreak ?? 0, flowScore: flow.overallFlowScore ?? 0, activeDays: daily.values.filter(v => v > 0).length, topLanguages })`.
+- Output location: constructor option `downloadDir` if provided (tests inject temp dir); otherwise `path.join(home, "Downloads")` where `home = process.env.HOME || process.env.USERPROFILE || os.homedir()`. Default plugin setup constructs `new CoachService()` with no options, so production writes to `~/Downloads`.
+- Filename: **`ai-engineer-coach-share-${new Date().toISOString().slice(0, 10)}.png`** (UTC date; one per day, existing file silently overwritten).
+- Creates directory recursively, writes PNG synchronously with `fs.writeFileSync`; returns `{ ok: true, path, filename, bytes }`. On filesystem error returns `{ ok: false, error: message }` (no throw). No folder picker, confirmation, or "open folder" action.
 
-| Target | Exact URL template (opened via `rpc('openExternal', {url})`) | Text content |
-|---|---|---|
-| X | `https://x.com/intent/tweet?text=${encodeURIComponent(text)}` | `My AI coding stats: ${formatNum(totalLoc)} lines of code, ${currentStreak}-day streak, Flow Score ${flowScore}. Track yours with AI Engineer Coach 👇\n\nhttps://github.com/microsoft/AI-Engineering-Coach` |
-| LinkedIn | `https://www.linkedin.com/feed/?shareActive=true&text=${encodeURIComponent(text)}` | `My AI coding stats:\n🔥 ${currentStreak}-day streak\n💻 ${formatNum(totalLoc)} AI lines of code\n⚡ Flow Score ${flowScore}\n\nTrack yours → https://github.com/microsoft/AI-Engineering-Coach\n\n#AI #CodingStats #GitHub #Copilot` (copies PNG to clipboard first; ignores clipboard errors) |
-| Reddit | `https://www.reddit.com/submit?url=${encodeURIComponent(REPO_URL)}&title=${encodeURIComponent(title)}` | title: `My AI coding stats: ${formatNum(totalLoc)} lines, ${currentStreak}-day streak (AI Engineer Coach)` |
-| Hacker News | `https://news.ycombinator.com/submitlink?u=${encodeURIComponent(REPO_URL)}&t=${encodeURIComponent('AI Engineer Coach - Local analytics for AI coding sessions')}` | fixed title `AI Engineer Coach - Local analytics for AI coding sessions` |
+### PNG card format (`src/share-card.ts`)
 
-`openExternal` host behavior: accepts only https URLs with no control characters, valid URL, non-empty hostname, no username/password (`isSafeExternalHttpsUrl`); calls `vscode.env.openExternal`; otherwise responds with error `Invalid external URL` → webview rpc rejects → toast "Unable to open link right now."
-
-Toast: `showToast(msg)` writes `#share-toast` text, `display:block`, hides after 2500 ms (no clearTimeout of prior timers).
+Pure TypeScript raster + PNG encoder; no canvas/DOM dependency:
+- **Canvas:** 900 × 500 pixels RGBA; row filter 0; 8-bit RGBA PNG (color type 6) with IHDR/IDAT(zlib deflate level 9)/IEND and CRC32; no alpha blending (pixels written opaque).
+- **Palette:** background RGB `[11,18,32]`; panel `[20,30,48]`; accent `[56,189,248]`; text `[240,246,252]`; muted `[148,163,184]`.
+- **Layout:** fill entire background; accent strip `fillRect(0,0,900,10)`; panel `fillRect(40,54,820,406)`.
+- **Bitmap font:** 3×5 glyph table for uppercase `A-Z`, `0-9`, and `. : - / % ( ) ! ? + ,` plus space. Text is uppercased; unknown characters (including `·`) fall back to the 5-row space glyph; glyph drawing advances `4 * scale` px. No lowercase, accents, or antialiasing.
+- **Text (scale = pixel multiplier):**
+  - `"AI Engineer Coach"` at (64, 84), scale 5, text color.
+  - `"AGENTIC ENGINEERING STATS"` at (64, 134), scale 3, accent.
+  - Seven rows from y = 184 step 40: label at x=64 scale 3 muted; value at x=460 scale 3 text:
+    1. `AI LINES OF CODE` → `compact(aiLoc)`
+    2. `SESSIONS` → `compact(sessions)`
+    3. `REQUESTS` → `compact(requests)`
+    4. `BEST STREAK` → `${Math.round(maxStreak)}D`
+    5. `FLOW SCORE` → `String(Math.round(flowScore))`
+    6. `ACTIVE DAYS` → `String(Math.round(activeDays))`
+    7. `TOP LANGUAGES` → `(topLanguages.join(", ") || "NONE").slice(0, 35)`
+  - `compact(n)`: non-finite → 0; clamp negative to 0; round; `>=1e9` → `X.XB`; `>=1e6` → `X.XM`; `>=1e3` → `X.XK`; else integer string.
+  - Footer `"LOCAL-FIRST · OPENCODE"` at (64, 460), scale 2, muted (the `·` renders as a blank glyph).
+- No wrapping or overflow protection beyond the 35-character language slice; rows are fixed position.
 
 ## Interactions
 
 ### Page load
-- **Trigger:** Click Level Up → Share.
-- **Behavior:** `renderShareCard(container, filter)` renders `LoadingScreen` **"Generating share card..."**; awaits 8 RPCs in parallel; computes card data; renders canvas + buttons + toast; draws card synchronously; wires handlers.
-- **Failure:** Any RPC rejection rejects render → `withErrorBoundary('Level Up', …)` fallback ("⚠️ Failed to render Level Up / {message} / Try reloading…").
-- **No refresh button:** Re-rendering happens on tab switch/reload/filter change. (Docs mention Refresh; code has none.)
 
-### Download PNG
-- **Trigger:** Click **Download PNG**.
-- **Behavior:** `link.download = "agentic-engineering-stats-" + new Date().toISOString().slice(0,10) + ".png"`; `link.href = canvas.toDataURL('image/png')`; `link.click()`; toast "Downloaded! Now share it." No try/catch around `toDataURL`/click; a toDataURL SecurityError (canvas taint; not expected since only shapes/text are drawn) would be uncaught.
+- **Trigger:** select Level Up → Share of the active tab, change range/workspace, or refresh.
+- **Behavior:** Share renders synchronously from the `getLevelUpData` payload already fetched by the shell. No extra RPC on render. Existing quiz/resource/share state is retained in memory.
 
-### Copy image to clipboard
-- **Trigger:** Click **Copy**.
-- **Behavior:** Async: `canvas.toBlob(resolve, 'image/png')`; `ClipboardItem({'image/png': blob})`; `navigator.clipboard.write([...])`; success toast "Copied! Paste it anywhere."; any error (clipboard permission/API unavailable, null blob) caught → toast "Copy failed — try downloading instead". Note if `toBlob` yields null, non-null assertion passes null into ClipboardItem → throws → caught.
+### Copy summary
 
-### Export Summary
-- **Trigger:** Click **Export Summary**.
-- **Behavior:** Async RPC `exportSummary({ filter: currentFilter })`. Host opens native folder picker (title "Choose a folder for the AI Engineer Coach summary", open label "Export Summary", default first workspace folder, folders only, single select). If user cancels, host returns `{ok:false, cancelled:true}` and UI shows no toast. On success host writes Markdown and JSON files and shows an info notification with "Open Folder"; UI toast "Summary exported.". If result `ok:false` without cancelled → toast "Export cancelled.". RPC error (e.g., analyzer not ready, write failure) → toast "Export failed.".
-- **Full report/file details:** see [25-summary-export.md](./25-summary-export.md).
+- Click **Copy summary** → `copyText("share-summary", summaryText)` → `options.system?.CopyText(text)` (host `System` service); `copied["share-summary"] = true`; button text becomes **"Copied summary"**. No toast, no timeout reset, no clipboard error handling.
 
-### Social share
-- **Trigger:** Click X / LinkedIn / Reddit / Hacker News.
-- **Behavior:** Builds URL from `shareCtx` (includes totalLoc, totalSessions, totalRequests, currentStreak, bestStreak, flowScore, antiPatternCount, topLanguages, activeDays — only totalLoc/currentStreak/flowScore used in texts). Calls `rpc('openExternal', {url})`; error → toast "Unable to open link right now.".
-- **LinkedIn special:** Before opening, copies card PNG via same `toBlob` + clipboard write; success toast "Image copied! Paste it in your LinkedIn post."; clipboard errors swallowed (`catch {}`), then opens URL regardless.
+### Download PNG card
+
+1. GUI sets `shareStatus = "loading"`, clears previous message/error; button disables/labels loading.
+2. Calls RPC `exportShareCard` with `{ filter: wire() }` where wire uses current controller range/workspace (`fromDate?`, `workspaceId?`).
+3. Server writes PNG to `~/Downloads` (or configured `downloadDir`) and returns result; GUI sets success message/toast or error text as listed above; on thrown RPC error uses error message. No browser download, no anchor click, no canvas.
 
 ### Filter change
-- **Trigger:** Workspace/harness/date filter changed in sidebar while Share tab active.
-- **Behavior:** `app.ts` re-renders Level Up → Share reloads with loading screen and recomputes everything from new filter. Note "Since {firstDay}" and activeDays reflect the filtered range; current streak uses calendar days in range (if `fromDate` excludes today's activity? Calendar days only include days with requests in range).
 
-### Enable feature (if `shareCard` disabled)
-- Tab shows enable card with checkbox "Disabled"; checking sets `experiments.shareCard = true`, removes OFF badge, renders Share.
+- Range/workspace change invalidates cached pages and refetches `getLevelUpData`; Share card values and summary text update. Existing export message/error remains until next export.
 
 ## API and Data Dependencies
 
-| Host RPC / analyzer method / external endpoint | Trigger | Params | Returns (used fields) | Notes |
+| RPC / host service | Trigger | Input | Return | Notes |
 |---|---|---|---|---|
-| `getStats` → `DashboardAnalyzer.getStats` | Load | `DateFilter` | `{totalSessions,totalRequests,totalWorkspaces}` | `filteredSessions` by last activity/creation date; `totalRequests` sums session requestCount (all turns). |
-| `getCodeProduction` → `ProductionAnalyzer.getCodeProduction` (×2) | Load | `DateFilter` | `{summary:{totalAiLoc,…}, byLanguage:{labels,aiLoc,userLoc}}` | Top 15 languages sorted AI LoC desc; totalAiLoc over all turns in range. |
-| `getWorkLifeBalance` → `TimelineAnalyzer.getWorkLifeBalance` | Load | `DateFilter` | `{maxStreak,…} \| null` | Human-typed turns only; maxStreak consecutive calendar days with typed prompt. |
-| `getFlowState` → `FlowAnalyzer.getFlowState` | Load | `DateFilter` | `{overallFlowScore,…}` | Typed prompts, sessions with ≥3 timed typed requests; day average rounded. |
-| `getDailyActivity` → `DashboardAnalyzer.getDailyActivity` | Load | `DateFilter` | `{labels, values, loc, sessions,…}` | Days with any request; values = all turns count. Used for activeDays/firstDay. |
-| `getAntiPatterns` → `PatternsAnalyzer.getAntiPatterns` | Load | `DateFilter` | `{patterns:[{id,…}],…}` | Only `.patterns.length` stored; not displayed. |
-| `getCalendarActivity` → `DashboardAnalyzer.getCalendarActivity` | Load | `DateFilter` | `{days:[{date,requests,focusScore,dow}], maxRequests, turnBasis}` | Human-typed prompts only; used for current streak. E2E test `tests/e2e/share.spec.ts` mocks daily activity all turns (5 days) vs calendar typed prompts (last 2 days) and verifies X text contains "2-day streak, Flow Score 61." |
-| `exportSummary` → `PanelRequestService.handleExportSummary` → `exportSummaryFiles` | Export Summary click | `{filter: DateFilter}` | `{ok, cancelled?, folder?, markdownPath?, jsonPath?}` | Requires analyzer ready else error "Dashboard data is still loading. Try again once the dashboard is ready." Writes files via native dialog; see page 25. |
-| `openExternal` → `panel.ts handleOpenExternal` | Social clicks | `{url}` | `{ok:true}` or error `Invalid external URL` | Validates https (no credentials/control chars) before `vscode.env.openExternal`. |
-| Browser canvas APIs `toDataURL`, `toBlob`, `navigator.clipboard.write`, `ClipboardItem`, anchor download | Download/Copy/LinkedIn | — | PNG data / blob | No network. Clipboard requires secure context/permission; failures handled only for Copy (toast) and ignored for LinkedIn copy. |
-| External sites opened in browser | X, LinkedIn, Reddit, Hacker News | encoded text/url/title | — | Only repo URL + generated stats text are included; no personal data beyond stats. |
+| `getLevelUpData` → `CoachService.getLevelUpData(filter)` | Level Up page fetch | valid DateFilter nested/flat | stats, codeProduction, workLifeBalance, flowState, dailyActivity, etc. | Local analyzer bundle; antiPatterns/insights/workTypes/workflowOptimization included but unused by Share. |
+| `exportShareCard` → `CoachService.exportShareCard(filter)` | Download PNG click | `{ filter: { fromDate?, workspaceId? } }` | `{ ok: true, path, filename, bytes }` or `{ ok: false, error }` | Validates filter; recomputes metrics; writes file synchronously; no network. |
+| `getCapabilities` | Shell refresh | `{}` | `{ host: "opencode", llm }` | Not used by Share; no LLM gate. |
+| Host `System.CopyText` | Copy summary | summary text | void | Wrapped by `createHostSystem`; no result/error path. |
+| Host `Toast.Success` (via `options.system.Toast`) | Successful PNG export | title/description | void | `host.ts` uses OpenCode `Toast` service if available (`Success`), else falls back to `System.Toast`, else undefined. |
 
-## Page Relationships
-
-- **From:** Sidebar Level Up → Share tab; persisted `activeLabTab === 'share'`.
-- **To:** Other Level Up tabs; external social sites via `openExternal`; native folder picker + Markdown/JSON files via `exportSummary` ([25-summary-export.md](./25-summary-export.md)).
-- **Data coupling:** Shares `getCodeProduction`, `getStats`, `getWorkLifeBalance`, `getFlowState`, `getDailyActivity`, `getAntiPatterns` with Dashboard/Achievements/Learning; `getCalendarActivity` is Calendar's data source. `getWorkflowOptimization`/`getInsights` power orphan pages `page-workflows.ts`/`page-insights.ts` (not routed in `app.ts`; exposed through chat tools `aiEngineerCoach_workflows`/`aiEngineerCoach_insights` and RPC). No local persistence beyond webview state flags.
+No `getSummaryExport` call exists in the GUI (see page 25); no social URL/openExternal call exists on Share.
 
 ## Business Rules and Edge Cases
 
-- **LLM gate:** Share tab reachable only while Level Up is reachable (`llm: true`); if `llm` flips false (e.g., sign out), nav hides and navigating to `level-up` redirects to dashboard. Canvas excludes Level Up.
-- **Streak semantics:** `currentStreak` counts consecutive UTC calendar days with typed prompts up to today/yesterday (gap >1 from today → 0); `bestStreak = max(workLifeBalance.maxStreak, currentStreak)` so best is never lower than current even with differing data sources/fallbacks. E2E test guards this behavior.
-- **Streak badge threshold:** Only shown on card when `currentStreak >= 7`; color tiers 7–29 `#d29922`, 30–99 `#f85149`, ≥100 `#ff4500`. Current streak is not one of the 6 grid stats.
-- **Canvas limits/errors:** Fixed 600×280 logical size at 2×; no text wrapping/truncation for titles/languages/facts; 5 language pills can overflow right edge for long language names; no fallback if canvas 2d context unavailable (`getContext('2d')!`). Download uses UTC date filename; card footer date also UTC. `toDataURL` not wrapped in try/catch. Clipboard copy errors caught for Copy button and ignored for LinkedIn image copy.
-- **Toast behavior:** Single toast element; auto-hide after 2500 ms; overlapping toasts can be hidden early by an earlier timer (no timer clear). Export cancel produces no toast.
-- **Export result handling:** `{cancelled:true}` → silent; `{ok:true}` → "Summary exported."; `{ok:false}` without cancelled → "Export cancelled."; rejected RPC (analyzer not ready/write failure) → "Export failed.".
-- **Social links:** All open via host RPC (window.open doesn't work in webviews, per comment). URLs encode text via `encodeURIComponent`. Error toast "Unable to open link right now." on host rejection. LinkedIn copies image first and shows separate toast but still opens link if copy fails.
-- **Empty/sparse data:** Zero stats render zeros; `firstDay` falls back to `"Unknown"`; no separate empty state; canvas still draws; `title` in card remains. If all RPCs fail, error boundary replaces page. Loading screen before data.
-- **Global filter:** All 8 RPCs receive the current filter object (`currentFilter` in app.ts, including workspaceId, harness, fromDate/toDate when set). `firstDay`/activeDays depend on filter range. Dates/labels in daily activity/calendar use local-date strings from analyzer while streak math converts label parts to UTC day numbers (Date.UTC) and compares with UTC today.
-- **Docs discrepancies (`docs/content/level-up/share.md`):**
-  - Docs stat contents list **Current Streak** and **Active workspace**; code card grid shows **Active Days** (not Active workspace) and shows current streak only as a conditional badge ≥7d (not a grid stat). There is no workspace shown anywhere on the card.
-  - Docs list a **Refresh** action; code has only Download PNG, Copy, Export Summary and no Refresh button.
-  - Docs do not mention the four social share buttons/intents.
-  - Docs say "date at the bottom" (matches UTC date in footer, alongside app name and repo URL).
-- **Privacy:** No network calls from the page except user-clicked external site openings (`openExternal` with GitHub repo URL + stats text). Data stays local; PNG/clipboard/export are user initiated. Export writes only to user-chosen folder. No personal identifiers in card/social text.
-- **Accessibility:** Native `<button>` elements for all actions (keyboard focusable, Enter/Space activate). Canvas card has no `aria-label`, `role="img"`, or text alternative; screen readers cannot read the card contents (text is only painted pixels). Toast is not a live region (`aria-live` absent), so success/failure messages may not be announced. Social buttons rely on text labels (including Unicode 𝕏 and "in"/"Y" prefixes). No keyboard shortcuts.
-- **Dead fields:** `antiPatternCount` and `dailyQuality` unused in rendering/social text. `ShareContext.antiPatternCount` likewise unused.
+- **Streak semantics:** card uses `workLifeBalance.maxStreak` only (human-typed, all-time within filter); no dependency on current day and no `bestStreak = max(maxStreak, currentStreak)` adjustment. Badge only at `maxStreak >= 7`, warning variant, no color tiers.
+- **Sparse data:** all numeric fields coerce to 0; `firstDay` falls back `"Unknown"`; `Top Languages` shows `—`; summary text still generated; PNG still writes zeros/`NONE`. No empty-state page for Share.
+- **`formatPct` not used here;** values use `formatNum`/rounded integers. `flowScore` rounded in GUI and PNG.
+- **Filter validation:** invalid dates (e.g. `2026-02-30`) throw RPC error; GUI shows error message. Range `7d`/`30d`/`90d` sends local-date `fromDate` (days-1 offset); `all` sends none.
+- **Same-day overwrite:** filename is UTC-date-stamped; repeated exports overwrite without confirmation. Directory creation happens before write. Failure returns `{ok:false,error}` rather than throwing, displayed in `shareError`.
+- **Copy state:** no auto-reset timer; "Copied summary" persists in memory; `CopyText` failure not detected or surfaced.
+- **No `openExternal`** on this tab; no external URLs in copy text/PNG.
+- **Privacy:** all metrics local; copy text includes only aggregate stats and language names; PNG includes aggregate stats/language names and footer text; file written only to local Downloads/config dir when user clicks export; no network/model calls.
+- **Accessibility:** buttons are native `ui.button`s with text labels; card is read-only text/stat cards (not an unlabelled canvas), summary text is selectable/code block; success/error messages are plain text without live-region metadata.
+
+## Current Limitations / Deferred (Upstream-Only)
+
+Not implemented in this OpenCode plugin; do not describe as current:
+- On-screen 600×280 canvas card drawn with 2D context and 1200×560 backing store; gradient background/border/accent bar; conditional colored streak badge (≥7/30/100 tiers); specific card footer with repo URL + UTC date; browser `toDataURL` download anchor.
+- "Copy image to clipboard" (`canvas.toBlob` + `ClipboardItem`/`navigator.clipboard.write`), LinkedIn image pre-copy, error/success toasts for copying, shared 2.5 s toast timers.
+- Social share buttons/URLs for X, LinkedIn, Reddit, Hacker News via `openExternal`; HTTPS-only URL validation in GUI exists in `app.ts` (`openExternal`) but no Share button calls it.
+- **Export Summary** button, folder picker dialog, writing `.md` + `.json`, success notification with "Open Folder", export toasts, and upstream top-level export command (only backend `getSummaryExport` RPC exists; see [25-summary-export.md](./25-summary-export.md)).
+- Current-streak UTC algorithm over human calendar activity, `bestStreak = max(...)`, active workspace/anti-pattern fields, "Since" behavior beyond `dailyActivity.labels[0]`, Refresh button, feature flag `shareCard`/OFF badge, LLM navigation gate.
+- PNG branding/language pills/current-streak variants beyond the pixel layout documented above.
 
 ## Recreation Checklist
 
-1. Add `level-up` Share tab (`data-lab-tab="share"`, experiment `shareCard`) with persisted tab, enable card/OFF badge, LLM gating inherited from Level Up.
-2. On render show `LoadingScreen("Generating share card...")`, fetch 8 RPCs with current filter, compute derived values exactly (currentStreak UTC algorithm over calendar human days; bestStreak max; activeDays from dailyActivity; dedup languages; etc.).
-3. Draw canvas card at 600×280 logical, 1200×560 backing, with exact gradients, title, streak badge (≥7, color tiers), subtitle, 6-stat grid, top 5 language pills, footer app/repo/UTC date.
-4. Render actions (Download PNG, Copy, Export Summary) and social buttons (X, LinkedIn, Reddit, HN) with exact labels/icons and toast element.
-5. Wire Download (UTC date filename), Copy (ClipboardItem, success/fail toasts), Export Summary (cancelled/ok/fail toasts), and social URLs with exact texts and `openExternal`; LinkedIn pre-copies image with toast and ignored error.
-6. Implement host `openExternal` https validation and host `exportSummary` flow.
-7. Handle loading, fatal error boundary, empty data, filter re-render, toast timer behavior.
-8. Verify with e2e `tests/e2e/share.spec.ts` (typed-prompt current streak vs all-turn daily activity; X URL text `2-day streak, Flow Score 61.`).
+1. Ensure Level Up shell fetches `getLevelUpData` with current wire filter; implement Share tab rendering in `page-levelup.ts` with title/badge, subtitle, 6 stat cards, Top Languages badges (`dedupeLanguages`, 5), Copy summary + Download PNG card row, message/error text, Summary Text code block.
+2. Implement `buildShareSummary` exactly (7 lines) and `copyText` behavior: host `CopyText`, `uiState.copied` memory flag, label toggles to "Copied summary" without timer.
+3. Implement `exportShareCard` GUI action: loading state, RPC `{filter: wire()}`, success message/toast, error handling; register `exportShareCard` RPC in `rpc.ts`/`index.ts` bound to `CoachService.exportShareCard`.
+4. Implement `CoachService.exportShareCard`: recompute filtered metrics, filter/sort top 5 languages by ai+user LoC excluding unknown/text, build `ShareCardData`, write UTC-dated PNG to `downloadDir ?? $HOME/Downloads/ai-engineer-coach-share-YYYY-MM-DD.png`, return `{ok,path,filename,bytes}` or `{ok:false,error}`.
+5. Implement `src/share-card.ts`: 900×500 raster, palette/layout/bitmap glyph font, seven rows with `compact` and 35-char language slice, footer; hand-written RGBA PNG encoder with CRC32 and zlib level 9.
+6. Do not add social links, clipboard image copy, folder picker, Export Summary button, or canvas UI for this version.
+7. Verify: `tests/gui-pages.test.mjs` (Share tab shows title, "Copy summary", "Download PNG card"; copy calls `CopyText` with text containing "AI Lines of Code"; export calls `exportShareCard` and shows `PNG card saved to /tmp/ai-engineer-coach-share-2026-12-20.png`); `tests/extensions.test.ts` (PNG has signature bytes `[137,80,78,71,13,10,26,10]` and length > 1000; file path set).

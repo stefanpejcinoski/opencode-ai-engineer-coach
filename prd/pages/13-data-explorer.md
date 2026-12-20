@@ -1,275 +1,115 @@
 # 13. Data Explorer
 
-> **Section:** Improve (docs weight 40; route exists in the webview router, but no link to it exists in the shipped sidebar — see "Business Rules and Edge Cases")
-> **Route key:** `data-explorer`
-> **Source files:** `src/webview/page-data-explorer.ts`, `src/webview/panel-rpc.ts` (`getDataExplorerFields`, `getDataExplorer`, `pickRows`, `explorerRows`), `src/core/dsl/schema.ts` (`FIELD_SCHEMA`), `src/core/rule-rows.ts` (`toRuleRequestRows`), `src/core/types/session-types.ts`, `src/webview/app.ts`, `src/webview/styles-pages.css`, `docs/content/improve/data-explorer.md`
-> **Host availability:** Available in VS Code webview and Copilot app canvas host (RPCs are served by shared `panel-rpc` handlers; no language-model access or host gating). The page operates on local session data with the shell's active date/workspace/harness filter.
+> **Area:** Improve (sidebar group "Improve")
+> **Route key:** `explorer`
+> **Source files:** `gui/page-explorer.ts`, `gui/app.ts`, `gui/data-types.ts`, `gui/shell-controller.ts`, `gui/format.ts`, `gui/components.ts`, `src/rpc.ts` (`getDataExplorerFields`, `getDataExplorer`), `src/index.ts`, `src/coach-service.ts` (`getDataExplorerFields`, `getDataExplorer`, `explorerRows`, `pickRows`, `buildNumericHistogram`), `src/core/dsl/schema.ts` (`FIELD_SCHEMA`), `src/core/rule-rows.ts`, `src/core/analyzer.ts` (`filterRequests`, `filterSessions`, `getRequestSessionMap`), `tests/gui-pages.test.mjs`, `tests/coach-service.test.ts`
+> **Host:** OpenCode Desktop native GUI plugin. Local-only; no LLM/network calls.
 
 ## Overview
 
-The Data Explorer lets users inspect the fields available to detection rules on their own data. It shows how many rows the active filter contains, lists every request field and session field with a fill rate (how often the field has a non-null/non-empty/non-zero value), and lets the user click a field to see its distribution: min/max/quartiles and a 10-bin histogram for numbers, true/false counts for booleans, the top 20 values with counts and percentages for strings, and average length / empty rate for arrays.
-
-It is a diagnostic tool for rule authoring and false-positive debugging: users can verify whether a harness actually populates a field, where thresholds should sit, and how distributions differ across workspaces/harnesses. The only action is an "Open in Playground" button for the selected field (which in the current implementation just navigates to the Rule Playground page without passing the field).
+Data Explorer inspects field coverage and distributions across the currently filtered local OpenCode rows. It shows a filterable list of request fields and session fields with fill rates, then displays the selected field's distribution: numeric stats + histogram chart + bin table, boolean counts/rate, string top values, or array length/empty stats. An **Open in Playground** button navigates to Rule Playground (without passing the field or an expression). The data is read-only and computed locally.
 
 ## Layout and Regions
 
-The page uses a single grid layout (`280px 1fr`, gap 1.5rem) that collapses to one column below 768px.
-
 ```
-+--------------------------------------------------------------------------------------+
-| Data Explorer                                                                        |
-| 1,234 requests, 56 sessions                                                          |
-+--------------------------------------------------------------------------------------+
-| [Filter fields...                                                                ]   |
-+-------------------------------+------------------------------------------------------+
-| REQUEST FIELDS (29)           | Select a field to explore its distribution          |
-|  messageText                  |                                                      |
-|  User message text            |   (after clicking a field:)                          |
-|  string          100% filled  |   messageLength                                      |
-|  ...                          |   number — User message length in characters         |
-| SESSION FIELDS (11)           |   +-----+ +-----+ +-----+ +-----+ +-----+ +-----+    |
-|  sessionId                    |   | Min | | Max | | Avg | | P25 | | P50 | | P75 |    |
-|  ...                          |   +-----+ +-----+ +-----+ +-----+ +-----+ +-----+    |
-|                               |   [histogram bars: label | bar | count]             |
-|                               |   [or True/False/True Rate]                         |
-|                               |   Top Values (N unique) table Value | Count | %     |
-|                               |   [or Avg Length / Empty cards]                      |
-|                               |   [Open in Playground]                               |
-+-------------------------------+------------------------------------------------------+
+Data Explorer
+<requestCount> requests · <sessionCount> sessions · <fields.length> field(s)
+Fields
+  [Filter fields…]
+  Request Fields (<N>)
+    [Field | Type | Fill | Description]  (scrollable table)
+  Session Fields (<N>)
+    [Field | Type | Fill | Description]  (scrollable table)
+Distribution
+  empty state / loading / error / selected field detail
 ```
-
-Styling details: sidebar `max-height: 70vh` with vertical scroll; active field item has blue border and hover background; header h3 section labels are uppercase muted 12px; detail pane `min-height: 200px`; stat cards grid `auto-fill, minmax(100px, 1fr)`; histogram bar rows show an 80px right-aligned label, an 18px-high blue bar whose width is relative to the largest bin, and the raw count.
-
-### Region List
-
-1. **Header** — `<h2>Data Explorer</h2>` plus subtitle `"{requestCount} requests, {sessionCount} sessions"` (localized counts).
-2. **Field search** — full-width text input `#explorer-filter` with placeholder "Filter fields...".
-3. **Field list sidebar** (`#explorer-field-list`) — "Request Fields (N)" section, then "Session Fields (N)" section, each containing clickable field items.
-4. **Detail pane** (`#explorer-detail`) — empty state until a field is selected; then spinner, error, field header, type-specific stats/tables, and "Open in Playground" action.
 
 ## Controls and Fields
 
-| Field/Control | Type | Default | Options/Validation | Behavior/Notes |
-|---|---|---|---|---|
-| Filter fields... | Text input (`#explorer-filter`) | Empty | Case-insensitive substring match against field `name` and the `.field-desc` description text | `input` event hides non-matching `.explorer-field-item` elements across both sections. Section headings and counts are not updated. Matching description text is not highlighted. |
-| Field item | Clickable div `.explorer-field-item[data-field=<name>]` | None selected | One of 40 `FIELD_SCHEMA` fields | Displays field name (`.field-name`), description (`.field-desc`), type (`.field-type`), and `"{fillRate}% filled"` colored green if `fillRate > 80`, yellow if `> 40`, otherwise red. Click removes `.active` from all items, adds `.active` to the clicked item, and loads `getDataExplorer`. |
-| Request Fields heading | `<h3>` | — | Shows `Request Fields ({count})` where count is fields with `scope === 'request'` (29) | Rendered before the 29 request field items. |
-| Session Fields heading | `<h3>` | — | Shows `Session Fields ({count})` where count is fields with `scope !== 'request'` (11: 10 session + `harness` scope `both`) | Rendered after request fields. Comment in code: `both` fields (harness) are logged per session; rules can also read them on request rows. |
-| Open in Playground | Secondary button (`data-action="playground"`, `data-field=<fieldName>`) | — | — | Click handler calls `document.querySelector<HTMLElement>('[data-page="rule-playground"]')?.click()`. It does not pass the field name or expression. Because the shipped sidebar has no `data-page="rule-playground"` element, this currently does nothing in the packaged dashboard; in the E2E harness it navigates to an empty Rule Playground. |
+### Fields list
 
-### Detail Pane Content by Field Type
+| Control | Details |
+|---|---|
+| Search editor | `explorerSearch` (shared Editor), key `explorer-search-field`, placeholder `Filter fields…`, magnifying-glass icon, clearable, full width. Filters fields by case-insensitive substring over `name`, `description`, and `type`. Filtered counts update in the section headings (`Request Fields (N)`, `Session Fields (N)`). |
+| Request Fields table | Rows where `field.scope === "request"`; columns `Field` (mono, 170), `Type` (110), `Fill` (90), `Description` (full). Row id `<name>-<index>`; `maxHeight: 320`; `selectedKey: <selected>-0`; row press calls `selectExplorerField(row.name)`. Empty message: `No fields loaded for this filter.` when no fields at all, else `No request fields match the search.` |
+| Session Fields table | Rows where `field.scope !== "request"` (in practice session fields; `both` would also land here); columns same as above. `maxHeight: 240`; row press selects field. Empty message `No session fields match the search.` |
+| Fill column | `Math.round(fillRate(field))% filled`; `fillRate` uses `field.fillRate` when finite, else `nonEmpty / total * 100` (0 when total 0). No color thresholds in the current GUI. |
 
-| Field type(s) | Displayed sections | Formatting |
+### Distribution detail
+
+- Nothing selected → empty state `Select a field to explore its distribution.`
+- `status === "loading"` → loading view `Loading <selectedField>`.
+- `status === "error"` → error view showing `error ?? "Failed to load field distribution"` with Retry calling `selectExplorerField(selectedField)`.
+- Otherwise detail header: field name (mono semibold), type badge (subtle mono) when known, scope badge (neutral) when field metadata has scope, spacer, **Open in Playground** (`explorer-open-playground`, small outline) → `navigate("playground")`. Description below header if present.
+- Field metadata resolution: find by name in the page's loaded `fields` list, else use `detail.field`; type/scope come from that metadata.
+
+Type-specific body (first matching branch):
+| Condition | Rendered content |
+|---|---|
+| `stats !== null && stats !== undefined` | Stat cards **Min**, **P25**, **P50**, **Avg**, **P75**, **Max** (`formatNum` for numeric stats; Avg uses `String(stats.avg)`); if histogram non-empty, `ui.chart` kind `bar`, labels = bin labels, series `Count` (values = counts, color `accent`, height 150) plus table `Bin | Count`; if histogram empty, text `No histogram bins.` |
+| `trueCount !== undefined || falseCount !== undefined` | Stat cards **True**, **False**, **True rate** (`formatPct(trueRate)`). |
+| `topValues !== undefined || uniqueCount !== undefined` | Text `<uniqueCount ?? topValues.length> unique value(s) · <count> non-null`; table `Value | Count | %` with `pct: formatPct(entry.pct)`. Empty table message `No values to show.` |
+| `avgLength !== undefined || emptyCount !== undefined` | Stat cards **Avg length** (`String(avgLength ?? 0)`), **Empty count** (`formatNum`), **Empty rate** (`formatPct`). |
+| otherwise | Text `Distribution summary is not available for this field type (<type>). Non-null count: <count>.` |
+
+## Data and Backend Semantics
+
+### RPCs
+
+| RPC | Input | Output |
 |---|---|---|
-| `number`, `number \| null` | Header; 6 stat cards: Min, Max, Avg, P25, P50, P75 (only when `stats` non-null); histogram bars (only when non-empty) | Stat values passed through `toLocaleString()` by `MiniStat`; Avg is already rounded to one decimal host-side. Histogram: one row per bin with label, bar width `bin.count / maxCount * 100%` (blue), raw count. |
-| `boolean` | Header; 3 stat cards: True, False, True Rate | True Rate string is `${trueRate}%` (value is a number like `60` or `33.3`). Cards shown when `trueCount !== undefined` (host always sends it for booleans). |
-| `string` | Header; "Top Values (`{uniqueCount}` unique)" heading and 3-column table: Value, Count, % | Table rendered only if `topValues.length > 0`. Percent cell rendered as `${pct}%`. Up to 20 rows. |
-| `string[]`, `object[]` | Header; 2 stat cards: Avg Length, Empty | Empty card value is `${emptyRate ?? 0}%`. Shown when `avgLength !== undefined` (host sends both for these types). |
-| `object` | Header only; Open in Playground button | Host returns `{ field, count }` only; no stats rendered. |
-| Error response (`data.error`) | `<div class="error-msg">{error}</div>` | Replaces the spinner/previous content. |
-| Loading | `.loading-spinner` centered in detail pane | Rendered immediately on click before RPC resolves. |
+| `getDataExplorerFields` | `{ filter: {fromDate?, toDate?, workspaceId?} }` (shell wraps global filter) | `{ fields: Array<FieldInfo & { nonEmpty, total, fillRate }>, requestCount, sessionCount }` |
+| `getDataExplorer` | `{ field: string, filter: flat global filter }` | type-specific detail or `{ error }` |
 
-## Data Displayed
+When the app loads the explorer page, `shell-controller.ts` accepts either an array (wraps as `{fields: raw}`) or an object with `fields`, preserving numeric `requestCount`/`sessionCount` when present.
 
-### Header Counts
+### Fields and row scopes
 
-- `requestCount` = number of requests returned by `Analyzer.filterRequests(filter)` (length of filtered request array), localized with `toLocaleString()`.
-- `sessionCount` = number of sessions returned by `Analyzer.filterSessions(filter)`, localized.
+`VISIBLE_FIELD_SCHEMA` is `FIELD_SCHEMA` filtered to exclude `harness` (39 fields: 29 request scope, 10 session scope). Request fields include `messageText`, `responseText`, `messageLength`, `responseLength`, `isCanceled`, `agentName`, `agentMode`, `modelId`, `toolsUsed`, `editedFiles`, `referencedFiles`, `slashCommand`, `variableKinds`, `customInstructions`, `skillsUsed`, token counts, `reasoningEffort`, `workType`, `humanTurn`, etc. Session fields include `sessionId`, `workspaceId`, `workspaceName`, `location`, `creationDate`, `lastMessageDate`, `requestCount`, `requests`, `hasDevcontainer`, `customInstructionsBytes`.
 
-### Field List Items
+- For a field with `scope === "request"`, rows are `toRuleRequestRows(filteredRequests, requestSessionMap)` — copies each request with its session's `harness` and derived `humanTurn` (no mutation).
+- For `scope !== "request"` (session/both), rows are raw filtered sessions.
+- Filtering: `filterRequests` filters by date range (inclusive local-date compare), workspace id/name, internal harness (not exposed in UI); `filterSessions` filters by workspace and last activity in range. A request whose session is filtered out still resolves its session via `getRequestSessionMap`.
+- `getDataExplorerFields`: for each visible field, `values = rows.map(r => r[field.name]).filter(v => v != null && v !== "" && v !== 0)`; `nonEmpty = values.length`; `total = rows.length`; `fillRate = total > 0 ? Math.round(nonEmpty / total * 100) : 0`. Note `false`, empty arrays, and empty objects count as filled; `0` and empty string do not. Returns `{fields, requestCount: reqs.length, sessionCount: sessions.length}`.
 
-For each of the 40 `FIELD_SCHEMA` entries the host returns `{ name, type, description, scope, example?, nonEmpty, total, fillRate }`.
+### Detail calculations (`getDataExplorer`)
 
-Fill-rate computation in `getDataExplorerFields`:
-1. Rows are chosen by `explorerRows(field, () => requestRows, sessions)`:
-   - `scope === 'request'` → `requestRows()` = `pickRows('requests', reqs, sessions, sessionOf)` = `toRuleRequestRows(reqs, sessionOf)` (copies each request with its session's `harness` and derived `humanTurn`).
-   - `scope === 'session'` or `scope === 'both'` → the raw `sessions` array.
-2. `values = rows.map(r => r[field.name]).filter(v => v != null && v !== '' && v !== 0)`.
-3. `nonEmpty = values.length`; `total = rows.length`; `fillRate = total > 0 ? Math.round((nonEmpty / total) * 100) : 0`.
+- `fieldName` empty/not a string → `{error:"No field specified"}`.
+- Unknown field (including hidden `harness`) → `{error:"Unknown field: <name>"}`.
+- `values = rows.map(r => r[fieldName]).filter(v => v != null)` (keeps `0`; removes null/undefined).
+- `number` / `number | null`: non-numbers coerced to `0`, drop `NaN`, ascending sort. `stats = null` if empty; else `{min, max, avg (1 decimal), p25/p50/p75}` using `nums[Math.floor(n * p)]`. Histogram (`buildNumericHistogram(nums, 10)`): empty → `[]`; `min === max` → one bin `{label:String(min), count:n}`; else 10 bins with `step=(max-min)/10`, `lo=min+i*step`, `hi=i===9 ? max+1 : min+(i+1)*step`, count of values `lo <= v < hi`, label `${Math.round(lo)}-${Math.round(hi)}`. Response includes `{field, count, stats, histogram}`.
+- `boolean`: `trueCount` counts strict `true`; `falseCount = values.length - trueCount`; `trueRate = values.length > 0 ? Math.round(trueCount/values.length*1000)/10 : 0`. Returns `{field, count, trueCount, falseCount, trueRate}`.
+- `string`: `toDisplayText` stringifies strings/numbers/booleans, skips others; builds frequency map skipping empty strings; top 20 sorted count descending; each `{value, count, pct}` where `pct = round(count / values.length * 1000) / 10` (denominator includes all non-null values); returns `{field, count, uniqueCount: freqMap.size, topValues}`.
+- `string[]` / `object[]`: lengths = array length or 0; `avgLength` 1 decimal; `emptyCount` where length 0; `emptyRate` 1 decimal. Returns `{field, count, avgLength, emptyCount, emptyRate}`.
+- Other fields (e.g. `object`): `{field, count}` only; UI shows the fallback distribution summary.
 
-Important fill-rate consequences (verified in code):
-- `null` / `undefined`, empty string `''`, and numeric `0` are treated as **not filled**.
-- `false` (boolean) is **treated as filled** (it is not `null`, `''`, or `0` in strict comparison).
-- Empty arrays `[]` and empty objects `{}` are **treated as filled** because only the value itself is tested, not its length.
-- Fields whose scope is `both` (only `harness`) are measured over sessions, not requests.
-- The color thresholds are strict: >80 green, >40 yellow, else red (so exactly 80% is yellow; exactly 40% is red).
+## States and Edge Cases
 
-Fields displayed are exactly `FIELD_SCHEMA` (40 fields). Session type fields not in schema (e.g. `endReason`, `forkedFromId`, `modelUsage`) are not shown. See appendix §4 for the complete field schema.
+- Page loading/error/refresh are handled by the shell; initial fetch failure appears in the shell error view with Retry.
+- 0 filtered rows: header shows `0 requests · 0 sessions`; all fields show `0% filled`; numeric detail yields `stats:null`, `histogram:[]`; boolean returns 0/0/0; string returns 0 unique/topValues; array returns zeros.
+- Field search filters both tables and their counts; selected field/detail is not cleared by search. Changing global filter resets selection/detail (`resetExplorer()` in `app.ts`), clears cache, and refetches fields.
+- Rapid field clicks are sequence-guarded with `explorerSeq`; stale detail responses are ignored. Clicking the same field again refetches.
+- `Open in Playground` only navigates; it does not pass field name or seed an expression.
+- Histogram labels can repeat due to rounding; `stats.avg` is already rounded by server. String `%` denominator can include values skipped from frequency counting (e.g. empty strings after non-null filter), so percentages can sum below 100%.
+- No pagination/limit beyond scroll viewport heights; distribution computes synchronously over all filtered rows.
 
-### Number Statistics and Histogram (`getDataExplorer`)
+## Privacy / Network / LLM
 
-Inputs: `values = rows.map(r => r[fieldName]).filter(v => v != null)` (null/undefined removed; `0` kept).
-- `nums = values.map(v => typeof v === 'number' ? v : 0).filter(n => !Number.isNaN(n)).sort(ascending)`.
-  - Non-number, non-null values (e.g. strings, booleans, arrays) are coerced to `0` and included.
-- `stats` (null if `nums.length === 0`):
-  - `min = nums[0]`
-  - `max = nums[nums.length - 1]`
-  - `avg = Math.round(sum / n * 10) / 10` (one decimal)
-  - `p25 = nums[Math.floor(n * 0.25)]`
-  - `p50 = nums[Math.floor(n * 0.50)]`
-  - `p75 = nums[Math.floor(n * 0.75)]`
-  - Note percentile indices use floor and can repeat/interpolate nothing (for `n=1`, all equal `nums[0]`).
-- `histogram = buildNumericHistogram(nums, 10)`:
-  - Empty array → `[]`.
-  - If `min === max` → one bin `{ label: String(min), count: n }`.
-  - Otherwise `step = (max - min) / 10`; for `i = 0..9`: `lo = min + i*step`, `hi = i === 9 ? max + 1 : min + (i+1)*step`, count = number of nums with `lo <= v < hi`, label = `${Math.round(lo)}-${Math.round(hi)}`. Ten bins are always returned (some may have count 0). The UI renders all bins including zero-count bars (minimum 2px width due to CSS `min-width: 2px`).
-- Response also includes `count = nums.length` (not shown in UI).
+- Fully local, read-only analysis over parsed OpenCode session data; no network calls, no LLM, no writes.
+- Does not render raw prompt/response text; only aggregate counts/stats/top values (which can include short string field values like `workType`, `agentMode`, etc.).
 
-### Boolean Statistics
+## Deferred / Upstream-Only
 
-Inputs: `values` = non-null values.
-- `trueCount = values.filter(v => v === true).length` (strict boolean true).
-- `falseCount = values.length - trueCount` (any non-`true` non-null value counts as false).
-- `trueRate = values.length > 0 ? Math.round((trueCount / values.length) * 1000) / 10 : 0` (percent, one decimal).
-- Response includes `count = values.length` (not shown).
+- Fill-rate color thresholds (green >80 / yellow >40 / red otherwise) and active field styling beyond table selected key.
+- Passing the selected field/expression to Rule Playground (or pre-filling the expression).
+- Rich distribution extras from upstream (additional percentiles/charts/sampling, pagination, ad-hoc row filters, field documentation panels).
+- Local range/workspace filters on the page (only global shell filters exist).
 
-### String Statistics
+## Recreation Checklist / File Map
 
-Inputs: `values` = non-null values.
-- `freqMap`: for each value, `toDisplayText(v)` (strings as-is; numbers/booleans stringified; other types ignored), empty strings skipped; frequency counted.
-- `topValues`: entries sorted by count descending, top 20, each `{ value, count, pct }` where `pct = Math.round((count / values.length) * 1000) / 10`. Denominator is all non-null values, including values that stringified to empty and were skipped from counting (e.g. `false` becomes `"false"` and is counted; objects/arrays are skipped but still count in denominator).
-- `uniqueCount = freqMap.size`.
-- Response includes `count = values.length` (not shown).
-- UI heading "Top Values (`uniqueCount` unique)" only appears when topValues is non-empty.
-
-### Array Statistics (`string[]`, `object[]`)
-
-Inputs: `values` = non-null values.
-- `lengths = values.map(v => Array.isArray(v) ? v.length : 0)`.
-- `avgLength = lengths.length > 0 ? Math.round(sum(lengths) / lengths.length * 10) / 10 : 0`.
-- `emptyCount = lengths.filter(l => l === 0).length`.
-- `emptyRate = lengths.length > 0 ? Math.round((emptyCount / lengths.length) * 1000) / 10 : 0`.
-- Response includes `count`, `emptyCount` (neither displayed).
-
-### Object Fields
-
-Host returns `{ field, count }` where `count` is the number of non-null values; UI displays only the field header and the Playground button.
-
-### Response Shape Reference (`ExplorerDetailResult`)
-
-```
-{
-  error?: string,
-  field: { name, type, description, scope, example? },
-  count: number,
-  stats?: { min, max, avg, p25, p50, p75 } | null,      // numbers
-  histogram?: Array<{ label: string, count: number }>,   // numbers
-  trueCount?: number, falseCount?: number, trueRate?: number, // booleans
-  uniqueCount?: number, topValues?: Array<{ value, count, pct }>, // strings
-  avgLength?: number, emptyCount?: number, emptyRate?: number,   // arrays
-}
-```
-
-## Interactions
-
-### Page Load
-
-- `renderDataExplorer(content, filter)` calls `getDataExplorerFields(filter as Record<string, unknown>)` once.
-  - Host validates the filter with `validateDateFilter` (accepts `fromDate`, `toDate`, `workspaceId`/legacy `workspace`, `harness`).
-  - Computes all 40 field summaries from filtered requests and sessions, plus `requestCount` and `sessionCount`.
-- Renders header with counts, search input, field sidebar split into Request Fields and Session Fields, and an empty detail pane with "Select a field to explore its distribution".
-- Wires click handlers for `.explorer-field-item` and the search input.
-- No loading indicator is rendered for the initial fields fetch (the app-level page loader shows a spinner while any page renders).
-- If the initial RPC fails, the page render rejects (caught by the app's `withErrorBoundary('Data Explorer', ...)` wrapper) rather than showing an inline error.
-
-### Scenario: Search Fields
-
-| Step | Detail |
-|---|---|
-| Trigger | User types in "Filter fields...". |
-| Behavior | On each `input`, lowercases query, iterates `.explorer-field-item`, computes `name` (from `dataset.field`) and `.field-desc` text lowercased, sets `display = ''` if either includes the query, else `'none'`. |
-| Edge cases | Empty query shows all. Section headings remain visible even when all items in a section are hidden; counts in headings do not change. Active selection/detail pane is unaffected. |
-
-### Scenario: Explore a Field
-
-| Step | Detail |
-|---|---|
-| Trigger | Click a field item in sidebar. |
-| Behavior | Removes `.active` from all items; adds `.active` to clicked item; replaces detail pane with spinner; calls `getDataExplorer({ field: fieldName, filter })`. |
-| Success | Renders field header (`name`, `type — description`), type-appropriate sections (see table above), and "Open in Playground" button. |
-| Host error (`data.error`) | Renders `<div class="error-msg">{error}</div>` (possible messages: `"No field specified"`, `"Unknown field: <name>"`). |
-| RPC rejection / timeout | Not caught by the click handler; webview RPC timeout is 120,000 ms. Spinner remains if the promise rejects. |
-| Race condition | Rapid clicks can issue overlapping `getDataExplorer` calls; there is no request sequencing/cancellation, so the last response to resolve overwrites the pane regardless of which field is marked active. |
-
-### Scenario: Open in Playground
-
-| Step | Detail |
-|---|---|
-| Trigger | Click **Open in Playground** in the detail pane. |
-| Behavior | `onClick` clicks the first element matching `[data-page="rule-playground"]` (In Preact markup it is attached as `onClick`; `data-action="playground"` and `data-field` are set but not read by any global handler). |
-| Result | In the shipped webview there is no such nav element, so nothing happens. In the E2E harness it navigates to the Rule Playground with no field preloaded or expression inserted. |
-
-### Filter Changes
-
-- Changing the shell's workspace selector or harness selector calls `renderPageLater(currentPage)`, which re-runs `renderDataExplorer` with the new `currentFilter`. The page resets: search text cleared, no field selected, detail empty, all stats recomputed for the new filter.
-- The filter is not displayed on the page itself (only in the shell sidebar).
-
-### No Modals/Drawers/Pagination
-
-There are no modals, drawers, pagination, sorting controls, or export actions on this page.
-
-## API and Data Dependencies
-
-| Host RPC / analyzer method | Trigger | Params | Returns | Notes |
-|---|---|---|---|---|
-| `getDataExplorerFields` (`panel-rpc` → `Analyzer.filterRequests/filterSessions/getRequestSessionMap`, `pickRows`, `explorerRows`) | Page load, filter change (via rerender) | `DateFilter` object passed directly (not wrapped in `{filter}`); validated by `validateDateFilter(params \|\| {})` | `{ fields: Array<FieldInfo & { nonEmpty, total, fillRate }>, requestCount: number, sessionCount: number }` | One summary per `FIELD_SCHEMA` entry. Request-scope fields read request rows (with derived harness/humanTurn); session/both fields read sessions. |
-| `getDataExplorer` (`panel-rpc` → `Analyzer.filterRequests/filterSessions/getRequestSessionMap`, `pickRows`, `explorerRows`) | Click a field item | `{ field: string, filter?: DateFilter }` | Success payload by field type (see response shape); error `{ error: string }` | Missing/empty field → `"No field specified"`; unknown field → `"Unknown field: <name>"`. Applies active date/workspace/harness filter; computed synchronously over all rows (no sampling or cap). |
-| `getFieldSchema` | Not called by this page (schema is embedded in host field summaries) | none | `{ fields: FIELD_SCHEMA }` | Data Explorer gets field metadata from `getDataExplorerFields` spread of `FIELD_SCHEMA`. |
-| `evaluateExpression` / `compileNlRule` | Not called by this page | — | — | Reached only indirectly via Rule Playground after navigation. |
-
-Data dependencies:
-- `FIELD_SCHEMA` in `src/core/dsl/schema.ts` is the single source for field names, types, descriptions, scopes.
-- `explorerRows(field, requestRows, sessions)` decides row source from `field.scope`.
-- `pickRows` recognizes `scope === 'sessions' || scope === 'session'` as session rows; Data Explorer always passes `'requests'` for request rows.
-- `toRuleRequestRows` never mutates requests; it copies and adds `harness` (session harness, or carried harness, else `''`) and `humanTurn` (`false` when request `nonHumanKind` is set or carried `humanTurn` false; otherwise carried boolean or `true`).
-- Date filtering: `filterRequests` keeps requests whose timestamp falls in `[fromDate, toDate]` (inclusive date-string compare, local date via `toDateStr`), by workspaceId/name and harness; `filterSessions` filters sessions by workspace/harness and last activity in range. A request's session can be filtered out while the request remains; `pickRows` uses `getRequestSessionMap()` (all sessions) so harness still resolves. Tests verify this (`panel-rpc.test.ts` "keeps the harness of requests whose session the filter drops").
-
-## Page Relationships
-
-- **Inbound:**
-  - E2E harness nav link `<a data-page="data-explorer">Data Explorer</a>` (Explore group).
-  - Docs Improvement/Features indexes link to the Data Explorer docs page.
-  - No link in the shipped dashboard sidebar (`src/webview/dashboard-shell.ts`), so in the packaged extension the route is not reachable from normal navigation.
-- **Outbound:**
-  - "Open in Playground" attempts to click a `[data-page="rule-playground"]` element; no parameter passing.
-  - No other links.
-- **Data coupling:** Reads the same filtered dataset and filter state as all other pages (date/workspace/harness shell filters; workspace selector only offers workspaces matching selected harness). Field definitions match the Rule Playground / DSL Reference (`FIELD_SCHEMA`). No write operations.
-
-## Business Rules and Edge Cases
-
-- **Navigation gap:** `dashboard-shell.ts` has no Explore group and no links to `data-explorer`/`rule-playground`; only `tests/e2e/harness.html` defines them. The route is registered in `app.ts` (`case 'data-explorer'`), and `normalizePageForFeatureFlags` does not gate it. Docs index pages list Data Explorer as a feature. Reimplementers must decide whether to expose it in the sidebar.
-- **Docs vs code discrepancies:**
-  - Docs say the page shows "two columns of fields -- one for `SessionRequest` and one for `Session`" with a "distribution summary (top values, min/max, or counts where appropriate)" and "sample size" on each field row. Actual UI: a single left sidebar with two stacked sections, each item showing only name, description, type, and fill rate; distribution and counts require clicking the field and appear in the right detail pane.
-  - Docs say "All distributions respect the active date and workspace filters" — true, plus harness filter (shell `DateFilter` includes `harness`).
-  - Source comment says "run ad-hoc filters" and the docs index says the same, but the page has only a text search over field names/descriptions; there is no ad-hoc expression filter input (that capability lives in Rule Playground via `evaluateExpression`).
-  - Docs say `humanTurn` shows how many turns the user typed (`true`) and how many were harness/agent/autopilot/parent (`false`) — matches the boolean detail (True/False/True Rate cards), except null `humanTurn` values (if any) are excluded.
-- **Fill-rate edge cases:** zero numeric values, empty strings, and null/undefined are excluded from `nonEmpty`; `false`, empty arrays, empty objects, and `NaN` (for numeric fields) count as filled because the filter is `v != null && v !== '' && v !== 0`. Array fields therefore commonly show 100% filled even when every request has no array entries; this is the biggest misleading edge case for rule authors. Also `getDataExplorer` detail includes `0` and coerces non-number values to `0` for number fields, so stats differ from the fill-rate filter.
-- **Data scope for `both`:** `harness` (scope `both`) is displayed in the Session Fields group and measured/statted over sessions only, even though request rows also carry `harness`. `toRuleRequestRows` adds `harness` and `humanTurn` to request rows; `humanTurn` has scope `request` and is measured over request rows.
-- **No request-level `humanTurn` on session rows:** session rows lack `humanTurn`; the page follows schema scope.
-- **Empty/error/loading states:**
-  - No data (0 rows): header shows `0 requests, 0 sessions`; all field summaries have `total=0, fillRate=0` (red). Clicking a number field returns `stats: null, histogram: []` (header + button only); boolean returns `trueCount:0, falseCount:0, trueRate:0`; string returns `count:0, uniqueCount:0, topValues:[]`; array returns `avgLength:0, emptyCount:0, emptyRate:0`.
-  - Empty expression not applicable.
-  - Unknown field error only via direct RPC; UI only presents known fields.
-  - Loading: spinner in detail while fetching; no skeleton in sidebar.
-- **Field type edge cases:**
-  - `timestamp`, `creationDate`, `lastMessageDate` are `number | null`; numbers with `0` are included in detail stats because only null removed, but excluded from fill rate.
-  - String top-values `%` denominator includes non-null values whose display text was empty (e.g. `''` is counted in `values`, skipped in `freqMap`, so percentages can sum to less than 100%).
-  - Boolean false count includes any non-true non-null value; true rate one decimal.
-  - Histogram labels can repeat due to rounding (`Math.round`) and the last bin's upper label is `max+1` before rounding; bars use relative width not a shared scale label.
-- **Privacy:** All statistics are computed locally from parsed session data (no network calls, no LLM). The page does not expose raw `messageText`/`responseText` contents beyond aggregate counts in field stats; examples are not shown here.
-- **Accessibility/keyboard:** Field items are `<div>` elements with click handlers, not `<button>`/`option` roles; no tabindex, keydown, or arrow-key navigation. Search input is a plain text input. No aria-live for loading/errors. Stat cards are visual divs. No keyboard shortcuts evidenced.
-- **Performance:** Each `getDataExplorerFields` iterates all filtered rows and all 40 fields; `getDataExplorer` maps all rows and sorts values (O(n log n)) per click. No pagination/limit; large datasets may be slow. Histogram counts filter sorted array for each of 10 bins (O(10n)).
-
-## Recreation Checklist
-
-- [ ] Add route case `data-explorer` rendering the page with the shell's current `DateFilter`.
-- [ ] Load `getDataExplorerFields(filter)`; show header counts and two sidebar sections: Request Fields (scope === 'request') and Session Fields (scope !== 'request').
-- [ ] Render each field item with name, description, type, `{fillRate}% filled` colored green (>80), yellow (>40), red otherwise.
-- [ ] Compute fill rate host-side exactly as `nonNull && !== '' && !== 0` over request rows (with harness/humanTurn) for request scope and sessions for session/both scope; document/test the false/empty-array behavior or intentionally fix it (changing it would alter displayed percentages).
-- [ ] Wire field search over field name and description, case-insensitive; keep headings intact.
-- [ ] On click: mark active, show spinner, call `getDataExplorer({field, filter})`; render error, number stats (min/max/avg 1 decimal, p25/p50/p75 floor indices) + 10-bin histogram, boolean True/False/True Rate, string Top 20 values table with unique count, array Avg Length/Empty %, object header only.
-- [ ] Include "Open in Playground" action (or fix it to pass the field/expression to Rule Playground).
-- [ ] Reset page state on filter changes (rerender via app router).
-- [ ] Serve RPCs from `panel-rpc` with `validateDateFilter` and `FIELD_SCHEMA`; keep `pickRows`/`explorerRows` semantics (harness from sessions in Data Explorer; harness/humanTurn from session on request rows elsewhere).
-- [ ] Expose navigation (sidebar currently lacks Data Explorer link) and align docs with actual single-sidebar/detail layout and fill-rate/statistics definitions.
-- [ ] Add tests for `getDataExplorer` number/boolean/string/array/object/error branches, filter propagation, fill-rate edge cases, and `humanTurn`/`harness` handling (`src/webview/panel-rpc.test.ts` currently covers harness and humanTurn).
+- [ ] Register `explorer` page id/label/group/icon; shell fetches `getDataExplorerFields({filter})` and normalizes array/object payload.
+- [ ] Implement `renderExplorerPage`: header counts, search editor filtering name/description/type, Request/Session field tables with `name-index` row ids and row press, fill column, and Distribution detail view with all branches.
+- [ ] Implement `selectExplorerField(name)` with `explorerSeq` guard calling `getDataExplorer({field, filter})`; store loading/done/error detail; reset on global filter change.
+- [ ] Backend: expose `getDataExplorerFields` and `getDataExplorer` with visible schema (exclude `harness`), row scope selection, fill-rate filter, numeric/boolean/string/array/object calculations, error strings.
+- [ ] Keep `Open in Playground` navigation action (`navigate("playground")`).
+- [ ] Tests: field list counts/scope split, search filtering, number stats/histogram chart and table values, boolean/string/array/object branches, error/empty states, fill-rate edge cases (`false`, `0`, empty arrays), `harness` hidden/unknown error, filter propagation and reset (`tests/gui-pages.test.mjs`, `tests/coach-service.test.ts`).

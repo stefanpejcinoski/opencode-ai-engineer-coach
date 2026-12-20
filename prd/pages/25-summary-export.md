@@ -1,125 +1,124 @@
 # 25. Summary Export
 
-> **Section:** Level Up → Share tab action, plus VS Code command palette command
-> **Route key:** none (no webview page). Entry points: Level Up → Share tab button `#share-export-summary-btn` (RPC `exportSummary`) and VS Code command `aiEngineerCoach.exportSummary` ("AI Engineer Coach: Export Summary")
-> **Source files:** `src/core/summary-export.ts`, `src/summary-export-vscode.ts`, `src/webview/panel-request-service.ts` (`handleExportSummary`), `src/webview/page-peers.ts` (Share button handler), `src/webview/shared.ts` (`rpc`), `src/extension.ts` (`exportSummaryFromLogs`, command registration), `package.json` (`contributes.commands`, `activationEvents`), `src/core/analyzer.ts`, `src/core/analyzer-timeline.ts` (`getTimelineData`), `src/core/timeline-model.ts` (`WIDE_FAN_OUT`, `prepareTimeline`, `buildLanes`, `buildFamilies`, `buildViewFamilies`, `timelineKpis`), `src/core/summary-export.test.ts`, `README.md` (Privacy), `docs/content/observe/timeline.md` (Autonomy note)
-> **Host availability:** VS Code extension host only. Command reads local logs itself and opens a native folder dialog; webview entry works in VS Code webview (Level Up gate applies to the Share button). Canvas host hides Level Up and stubs `exportSummary: () => ({ ok: false, cancelled: true })`. No network calls; no LLM.
+> **Section:** Backend RPC only (no current GUI surface)
+> **Route key:** none
+> **Source files:** `packages/opencode-plugin/src/core/summary-export.ts` (`SummaryExportInput`, `SummaryExportReport`, `SummaryAutonomy`, `buildSummaryExport`, `buildSummaryExportFromAnalyzer`, `renderSummaryMarkdown`, `renderSummaryJson`, `getSummaryExportFilenames`), `src/coach-service.ts` (`CoachService.getSummaryExport`), `src/index.ts` (RPC handler), `src/rpc.ts` (`getSummaryExport`), `src/core/analyzer.ts` / analyzers backing the report, `src/core/timeline-model.ts` (`WIDE_FAN_OUT`, `prepareTimeline`, `buildLanes`, `buildFamilies`, `buildViewFamilies`, `timelineKpis`), `tests/coach-service.test.ts`, `tests/index.test.ts`, `README.md`.
+
+> **Status:** The current plugin implements **only** the in-memory summary report RPC `getSummaryExport`. There is **no Export Summary button on the Share tab**, no folder picker, no `.md`/`.json` file writing, no toast, no plugin command, no slash command, and no tool that calls it. `getSummaryExport` has no caller in `gui/` (`app.ts`, `page-levelup.ts`, `shell-controller.ts`) or `src/tooling.ts`. The README's "Markdown/JSON summary RPC" is accurate; anything involving files/dialogs/commands is upstream-only/deferred.
 
 ## Overview
 
-Summary Export writes a human-readable Markdown report and a matching machine-readable JSON file summarizing local AI coding usage, either for the current dashboard filter (Share tab button) or for all loaded logs (command palette, no filter). It covers totals, code production, activity/streak, flow, anti-patterns (including rules that could not be evaluated), and—when Timeline data is available—an Autonomy and Delegation section containing counts only. The report excludes prompt/response text, session names, repository/branch names, and timeline text; autonomy is count-only. Output files are date-stamped in UTC and written to a user-chosen folder. Existing files with the same date-stamped names are overwritten (no overwrite confirmation in code).
+`getSummaryExport` builds a local Markdown report and matching JSON report for the active filter and returns their text plus UTC date-stamped suggested filenames. The report covers totals, production, activity, flow, anti-patterns (including rules that could not be evaluated), and a Timeline Autonomy and Delegation section containing counts only. It excludes prompt/response text, session names/IDs, repository/branch names, and timeline text. Files are never written; the caller receives strings only.
 
-## Layout and Regions
+No network calls and no model calls are made. All report data comes from the in-process `Analyzer` over parsed local OpenCode sessions.
 
-There is no dedicated page. The export surface consists of:
+## Current Surface
 
-**(A) Share tab button and toast** (see [19-share.md](./19-share.md) for full Share layout):
+There is no dedicated page or control. The only current surface is the RPC contract:
 
+- RPC id `ai-engineer-coach`, method **`getSummaryExport`** (`src/rpc.ts` input `anyInput`, output `anyObject`).
+- Handler in `src/index.ts`: `getSummaryExport: async (input) => service.getSummaryExport(validateDateFilter(input))`.
+- No backend filesystem access in `getSummaryExport`; no `fetch`; no dialog APIs exist in this plugin's server part.
+
+### Input validation
+
+`validateDateFilter(input)` accepts either a flat object or `{ filter: {...} }`:
+- If input is neither object nor undefined → throws `"Invalid filter: expected an object"`; if `filter` is defined and not an object → `"Invalid filter: filter must be an object"`.
+- `fromDate` / `toDate`: must be strings matching `^\d{4}-\d{2}-\d{2}$` and a real calendar date (round-trips through UTC ISO); otherwise throws `Invalid ${key}: ...`.
+- `workspaceId` (or alias `workspace`) must be a string; empty string is ignored; non-string throws.
+- Any other properties (e.g., `harness`, arbitrary keys) are ignored/dropped. Result is `undefined` when no valid fields remain, otherwise `{ fromDate?, toDate?, workspaceId? }`.
+- `CoachService.getSummaryExport(filter)` re-runs `validateDateFilter(filter)`.
+
+### Behavior and states
+
+- `getSummaryExport` uses `this.analyzer` directly. `CoachService` always constructs `new Analyzer([])` in its constructor and replaces it on `sync()`, so **there is no "analyzer not ready" error**: before sync (or with zero sessions) it returns a valid empty report (zeros, `n/a` dates/streak, empty language/pattern lists, autonomy `null`). Invalid filter input still throws.
+- Success response shape:
+
+```ts
+{
+  markdown: string, // renderSummaryMarkdown(report)
+  json: string,     // renderSummaryJson(report): JSON.stringify(report, null, 2) + "\n"
+  filenames: {
+    markdown: "ai-engineer-coach-summary-YYYY-MM-DD.md",
+    json: "ai-engineer-coach-summary-YYYY-MM-DD.json"
+  }
+}
 ```
-┌──────────────────────────────────────────────────────────────┐
-│  [canvas card]                                               │
-│  [↗ Download PNG]  [📋 Copy]  [↗ Export Summary]  ← click    │
-│  …                                                           │
-│  (toast: "Summary exported." / "Export cancelled." / "Export failed.") │
-└──────────────────────────────────────────────────────────────┘
-```
 
-**(B) Native VS Code folder picker** (modal, invoked by `vscode.window.showOpenDialog`):
+- `generatedAt` is `new Date()` inside `getSummaryExport`, converted to ISO via `toISOString()`; filenames use `generatedAt.toISOString().slice(0, 10)` (UTC date).
+- No malformed-output branch: the builder is synchronous and deterministic. Filter validation is the only expected RPC error path; any analyzer exception would propagate as an RPC error.
+- No engine-side cookies/state; each call builds a fresh report from current loaded analyzer data.
 
-```
-┌ Choose a folder for the AI Engineer Coach summary ──────────┐
-│  [workspace folder tree]                                     │
-│  Open label: "Export Summary"                                │
-│  canSelectFiles: false · canSelectFolders: true              │
-│  canSelectMany: false · defaultUri: first workspace folder   │
-│                                            [Export Summary]  │
-└──────────────────────────────────────────────────────────────┘
-```
+## Report Schema (`SummaryExportReport`, `schemaVersion: 1`)
 
-**(C) Native notifications:**
-
-- Command path progress notification: Location Notification, title **"Exporting AI Engineer Coach summary"**, `cancellable: false`, message = latest parse update detail or **"Reading session logs"**.
-- Success notification (both entry points): **`Exported AI Engineer Coach summary to {folder.fsPath}`** with action button **"Open Folder"**; clicking it calls `vscode.env.openExternal(folder)`.
-- Command path no-logs error: **`No AI coding session log directories found.`**
-- Webview toasts (Share): `Summary exported.`, `Export cancelled.`, `Export failed.` (auto-hide 2.5 s).
-
-## Controls and Fields
-
-| Entry point / control | Type | Default | Options/Validation | Behavior/Notes |
-|---|---|---|---|---|
-| Command palette: **AI Engineer Coach: Export Summary** (`aiEngineerCoach.exportSummary`, icon `$(export)`) | VS Code command | — | No arguments | Awaits extension `ready`; if pending unapproved local rule files exist, runs `promptAndReload` trust prompt first; then `exportSummaryFromLogs()`: finds log dirs; if none → error message; else shows progress notification, parses all logs via worker, constructs `new Analyzer(parsed.sessions, parsed.editLocIndex, parsed.workspaces)`, calls `exportSummaryFiles(analyzer)` with **no filter** (all data). |
-| Share tab **Export Summary** (`#share-export-summary-btn`, class `btn btn-secondary`, share icon) | Button | Enabled | — | RPC `exportSummary` with `{ filter: currentFilter }`. Handler requires analyzer ready. Result: cancelled → silent; `ok:true` → toast "Summary exported."; `ok:false` → toast "Export cancelled."; RPC rejection → toast "Export failed." |
-| Folder picker (`showOpenDialog`) | Native folder dialog | `defaultUri = vscode.workspace.workspaceFolders?.[0]?.uri` (undefined if no workspace) | Folders only, single select, no files | `title: 'Choose a folder for the AI Engineer Coach summary'`, `openLabel: 'Export Summary'`. Cancel/close → `{ok:false, cancelled:true}`. |
-| Success notification action **Open Folder** | Notification button | — | — | Opens chosen folder via `vscode.env.openExternal(folder)` (a `vscode.Uri`). |
-
-### Filter handling
-
-- **Share button:** `panel-request-service.handleExportSummary`:
-  - If analyzer not available → RPC error **"Dashboard data is still loading. Try again once the dashboard is ready."** (webview shows "Export failed.").
-  - `params = msg.params ?? {}`; `filter = isRecord(params.filter) ? validateDateFilter(params.filter) : validateDateFilter(params)`.
-  - `validateDateFilter` keeps string `fromDate`, `toDate`, `workspaceId` (or `workspace` alias mapped to `workspaceId`), `harness`; returns `undefined` if none valid. `buildSummaryExport` uses `input.filter ?? {}`; report `filter` is that object (e.g., `{}` when no filter).
-  - Since Share passes `{ filter: currentFilter }`, the export reflects the sidebar workspace/harness/date filter active at click time.
-- **Command:** `exportSummaryFiles(analyzer)` called without filter → `filter` undefined → report `filter: {}`, Markdown `Filter: All data`. The command does not read the dashboard's sidebar filter.
-- Filter is applied consistently through analyzer getters (`getStats`, `getCodeProduction`, `getDailyActivity`, `getWorkLifeBalance`, `getFlowState`, `getAntiPatterns`, `getTimelineData`).
-
-## Data Displayed
-
-### Report object (`SummaryExportReport`, `schemaVersion: 1`)
-
-Top-level fields in order: `schemaVersion` (always `1`), `generatedAt` (ISO 8601 string; `new Date()` in VS Code export; default `new Date().toISOString()` in builder), `filter` (`DateFilter`, `{}` if none), `totals`, `production`, `activity`, `flow`, `antiPatterns`, `autonomy`.
+Top-level property order: `schemaVersion`, `generatedAt`, `filter`, `totals`, `production`, `activity`, `flow`, `antiPatterns`, `autonomy`.
 
 | Section | Field | Type | Source / formula | Notes |
 |---|---|---|---|---|
-| `totals` | `sessions` | number | `stats.totalSessions` | Filtered sessions (by last activity/creation date & workspace/harness). |
-| | `requests` | number | `stats.totalRequests` | Sum of `session.requestCount` across filtered sessions (all turns). |
-| | `workspaces` | number | `stats.totalWorkspaces` | Distinct workspace names in filtered sessions. |
-| `production` | `totalAiLoc` | number | `codeProduction.summary.totalAiLoc` | All requests in filter range (AI blocks or edit-telemetry added LoC). |
-| | `totalUserLoc` | number | `codeProduction.summary.totalUserLoc` | Always 0 in current analyzer (`analyzer-production.ts` sets `totalUserLoc: 0`). |
-| | `totalLoc` | number | `codeProduction.summary.totalLoc` | Equals `totalAiLoc` in current analyzer. |
-| | `aiRatio` | number | `codeProduction.summary.aiRatio` | `ProductionAnalyzer.getCodeProduction` currently always sets `aiRatio: 1` (AI-only production), so Markdown renders `AI ratio: 100%`. Rendered as `Math.round(value * 100)%`. |
-| | `topLanguages` | array `{language, aiLoc, userLoc}` | `byLanguage.labels/aiLoc/userLoc` | Filter entries where `aiLoc > 0 || userLoc > 0`; sort `aiLoc` desc, then `userLoc` desc, then `language.localeCompare`; limit **10**. |
-| `activity` | `activeDays` | number | `dailyActivity.labels.filter((_,i)=> values[i] > 0).length` | Days with any activity (dailyActivity counts all turns). |
-| | `firstActivityDate` | string \| null | `dailyActivity.labels[0] ?? null` | First day label in filtered range. |
-| | `lastActivityDate` | string \| null | `dailyActivity.labels[last] ?? null` | Last day label in filtered range. |
-| | `maxStreak` | number \| null | `workLifeBalance?.maxStreak ?? null` | Human-typed prompt streak; null when WLB is null (no human requests). |
-| `flow` | `overallScore` | number | `flowState.overallFlowScore` | 0–100 from typed prompts. |
-| | `deepFlowDays` | number | `flowState.deepFlowDays` | Days with label `deep` (score ≥70). |
-| | `totalDays` | number | `flowState.totalDays` | Flow-eligible days. |
-| | `avgBlockMin` | number | `flowState.avgBlockMin` | Average longest work block per day (minutes). |
-| | `suggestions` | string[] | `flowState.suggestions.slice(0, 5)` | At most 5 flow tips. |
-| `antiPatterns` | `totalOccurrences` | number | `antiPatterns.totalOccurrences` | Sum of occurrences across detected patterns. |
-| | `topPatterns` | array `{id,name,severity,group,occurrences,description,suggestion}` | `antiPatterns.patterns` | Sort `occurrences` desc, then severity rank `high:0, medium:1, low:2` (unknown 99), then `name.localeCompare`; limit **10**. Excludes `examples`, `details`, weekly hist. |
-| | `notEvaluated` | array `{id,name,group,error}` | `antiPatterns.failedRules.map(r => ({id:r.ruleId, name:r.ruleName, group:r.group, error:r.error}))` | All rules that could not be evaluated (no limit). |
-| `autonomy` | `SummaryAutonomy \| null` | see below | Built from `timeline` if present and at least one session `!s.ctx`; else null | Counts only, no names. |
+| top | `schemaVersion` | `1` | literal | JSON/TS literal `1` |
+| | `generatedAt` | string | `toIsoString(input.generatedAt)` | defaults to `new Date().toISOString()`; service passes a `Date` |
+| | `filter` | `DateFilter` | `input.filter ?? {}` | Validated filter from RPC: `{}` or subset of `fromDate`/`toDate`/`workspaceId` |
+| `totals` | `sessions` | number | `analyzer.getStats(filter).totalSessions` | filtered sessions |
+| | `requests` | number | `stats.totalRequests` | sum of `session.requestCount` over filtered sessions |
+| | `workspaces` | number | `stats.totalWorkspaces` | distinct workspaces in filtered sessions |
+| `production` | `totalAiLoc` | number | `codeProduction.summary.totalAiLoc` | |
+| | `totalUserLoc` | number | `codeProduction.summary.totalUserLoc` | Often 0 in current production analyzer |
+| | `totalLoc` | number | `codeProduction.summary.totalLoc` | |
+| | `aiRatio` | number | `codeProduction.summary.aiRatio` | Markdown renders `formatPercent` → `Math.round(value * 100)%` |
+| | `topLanguages` | `{language, aiLoc, userLoc}[]` | build from `byLanguage.labels/aiLoc/userLoc` | Map by index (missing arrays default 0); filter `aiLoc > 0 || userLoc > 0`; sort `aiLoc` desc, then `userLoc` desc, then `language.localeCompare`; limit **10** |
+| `activity` | `activeDays` | number | `dailyActivity.labels.filter((_, i) => (values[i] ?? 0) > 0).length` | all-turn daily activity |
+| | `firstActivityDate` | string \| null | `dailyActivity.labels[0] ?? null` | |
+| | `lastActivityDate` | string \| null | `dailyActivity.labels[last] ?? null` | |
+| | `maxStreak` | number \| null | `workLifeBalance?.maxStreak ?? null` | human-typed prompt streak; null when WLB null |
+| `flow` | `overallScore` | number | `flowState.overallFlowScore` | typed prompts |
+| | `deepFlowDays` | number | `flowState.deepFlowDays` | |
+| | `totalDays` | number | `flowState.totalDays` | |
+| | `avgBlockMin` | number | `flowState.avgBlockMin` | |
+| | `suggestions` | string[] | `flowState.suggestions.slice(0, 5)` | max 5 |
+| `antiPatterns` | `totalOccurrences` | number | `antiPatterns.totalOccurrences` | |
+| | `topPatterns` | array `{id,name,severity,group,occurrences,description,suggestion}` | map `antiPatterns.patterns` | sort `occurrences` desc, severity rank `high:0, medium:1, low:2, unknown:99`, then `name.localeCompare`; limit **10**; examples/details/weekly hist excluded |
+| | `notEvaluated` | `{id,name,group,error}[]` | map `antiPatterns.failedRules` from `{ruleId, ruleName, group, error}` | all failed rules (no limit) |
+| `autonomy` | `SummaryAutonomy \| null` | see below | `buildAutonomy(timeline)` if `input.timeline` provided, else `null` | counts only; no names |
 
-### `autonomy` fields (from Timeline dataset; counts only)
+`buildSummaryExportFromAnalyzer(analyzer, filter?, generatedAt?)` calls, in order, `getStats`, `getCodeProduction`, `getDailyActivity`, `getWorkLifeBalance`, `getFlowState`, `getAntiPatterns`, and optional `getTimelineData?.(filter)` on the analyzer, then `buildSummaryExport`. `Analyzer` provides `getTimelineData`, so the RPC normally includes timeline input.
 
-Returned `null` when `input.timeline` absent, `sessions` empty, or every session record is a context record (`s.ctx`). Otherwise `prepareTimeline(data)` → `buildLanes(p, -Infinity, Infinity)` → `buildFamilies(p)` totals → `timelineKpis(lanes, buildViewFamilies(lanes, p))`. Hours helper: `Math.round(ms / 360_000) / 10` (one decimal hour).
+### `autonomy` fields (`SummaryAutonomy`)
 
-| Field | Formula | Description |
-|---|---|---|
-| `typedTurns` | `Σ lane.typed` | Turns the user typed in range (across lanes). |
-| `automatedTurns` | `Σ lane.automated` | Automated/agent/relay/child turns. |
-| `agentHours` | `hours(kpis.agentMs)` | Agent working time (turn span minus wait-on-you time) in hours, 1 decimal. |
-| `waitsOnYou` | `kpis.waits` | Waits on you that started in range. |
-| `waitsOnQuestionOrPermission` | `kpis.waits - kpis.idleWaits` | Of those, waits on a question or permission prompt (excluding idle/other waits). |
-| `questionsAndPermissionsAnswered` | `kpis.answered` | Every question/permission prompt answered in range (counted when answered). |
-| `waitHours` | `hours(kpis.waitMs)` | Time waiting on you in range (includes waits that began earlier), hours 1 decimal. |
-| `families` | `totals.families` | Session families (parent + delegated child sessions). |
-| `childSessions` | `totals.children` | Child sessions across families. |
-| `childSessionsWithYourInput` | `totals.childrenNeedingYou` | Child sessions in which you typed or answered a question/permission prompt. |
-| `familyCreditSharePct` | `totals.totalCredits > 0 ? Math.round(totals.creditShare) : null` | Percent of credits used by families; **null when no credits were logged**. |
-| `noInputInChildren` | `totals.alone.families` | Families with no input from you in their children. |
-| `youSteppedIn` | `totals.needed.families` | Families where you stepped into a child. |
-| `wideFanOut` | `totals.wide.families` | Families that started `WIDE_FAN_OUT` (= **8**) or more child sessions at any depth. |
+Returned `null` when `input.timeline` is absent or `!data.sessions.some(s => !s.ctx)` (no sessions or every timeline record is context-only `ctx`). Otherwise:
+- `p = prepareTimeline(data)` (`bounds [data.from ?? -Infinity, data.to ?? Infinity]`);
+- `lanes = buildLanes(p, -Infinity, Infinity)`;
+- `{ totals } = buildFamilies(p)`;
+- `kpis = timelineKpis(lanes, buildViewFamilies(lanes, p))`;
+- `hours(ms) = Math.round(ms / 360_000) / 10` (one decimal hour).
 
-Timeline model notes: `prepareTimeline` builds bounds `[data.from ?? -Infinity, data.to ?? Infinity]`; `buildLanes(p, -Infinity, Infinity)` uses full lanes; `buildFamilies` groups parent/child links; totals are derived from timeline lanes/families. The summary contains no session names, branches, repos, prompts, or replies; `TimelineDataset` itself carries named fields but `buildAutonomy` reads only counts/timings/credits. Tests assert names ("Secret coordinator", "Secret child") never appear in Markdown.
+| Field | Formula |
+|---|---|
+| `typedTurns` | `Σ lane.typed` |
+| `automatedTurns` | `Σ lane.automated` |
+| `agentHours` | `hours(kpis.agentMs)` |
+| `waitsOnYou` | `kpis.waits` |
+| `waitsOnQuestionOrPermission` | `kpis.waits - kpis.idleWaits` |
+| `questionsAndPermissionsAnswered` | `kpis.answered` |
+| `waitHours` | `hours(kpis.waitMs)` |
+| `families` | `totals.families` |
+| `childSessions` | `totals.children` |
+| `childSessionsWithYourInput` | `totals.childrenNeedingYou` |
+| `familyCreditSharePct` | `totals.totalCredits > 0 ? Math.round(totals.creditShare) : null` |
+| `noInputInChildren` | `totals.alone.families` |
+| `youSteppedIn` | `totals.needed.families` |
+| `wideFanOut` | `totals.wide.families` (`WIDE_FAN_OUT = 8`, children at any depth) |
 
-### Markdown rendering (`renderSummaryMarkdown`)
+`TimelineDataset` carries named fields upstream of this builder, but `buildAutonomy` reads only counts/timings/credits; report contains no session names, prompts, replies, repos, or branches.
 
-Formatting: numbers via `Intl.NumberFormat('en-US')` on `Math.round(value)`; percents via `formatPercent(value)` = `Math.round(value * 100)%` (or `0%` if non-finite). `summarizeFilter(filter)` joins present parts in order: `workspace={workspaceId}`, `harness={harness}`, `from={fromDate}`, `to={toDate}` with `, `; else `All data`.
+## Markdown Rendering (`renderSummaryMarkdown`)
 
-Exact section/bullet layout:
+Formatting helpers:
+- `formatNumber(value)` = `Intl.NumberFormat("en-US").format(Math.round(value))`.
+- `formatPercent(value)` = non-finite `"0%"` else `${Math.round(value * 100)}%`.
+- `summarizeFilter(filter)` joins present parts in order `workspace=${workspaceId}`, `harness=${harness}` (legacy helper key; RPC validator drops harness), `from=${fromDate}`, `to=${toDate}` with `", "`; if none → **`All data`**.
+- Document ends with a single trailing newline.
+
+Exact layout (conditional sections omitted when empty/null):
 
 ```markdown
 # AI Engineer Coach Summary
@@ -150,12 +149,12 @@ Filter: {summarizeFilter(report.filter)}
 - {suggestion}
 
 ## Autonomy and Delegation (Timeline)    (only when report.autonomy != null)
-- Turns you typed: {typed} of {turns}{turns ? ` (${formatPercent(automated/turns)} automated)` : ''}
+- Turns you typed: {typed} of {turns}{turns ? ` (${pct(automated/turns)} automated)` : ''}
 - Agent time: {agentHours} h
 - Waits on you that started in range: {waitsOnYou} ({waitsOnQuestionOrPermission} on a question or permission prompt); time waiting on you in range: {waitHours} h, including waits that began earlier
 - Questions and permission prompts you answered: {answered}
 - Session families: {families} ({childSessions} child sessions, {childSessionsWithYourInput} with a prompt or answer from you{familyCreditSharePct == null ? '' : `; ${pct}% of credits`})
-- Families: {noInputInChildren} with no input from you in their children, {youSteppedIn} where you stepped into a child; {wideFanOut} of these with 8+ children
+- Families: {noInputInChildren} with no input from you in their children, {youSteppedIn} where you stepped into a child; {wideFanOut} with 8+ children
 
 ## Top Languages
 - {language}: {aiLoc} AI LoC, {userLoc} user LoC      (or "- No language data available.")
@@ -163,121 +162,69 @@ Filter: {summarizeFilter(report.filter)}
 ## Top Anti-Patterns
 - {name} ({severity}, {occurrences} occurrence[s]): {suggestion}
   (or "- No anti-patterns detected." when no patterns and no failed rules;
-   or "- No anti-patterns detected by the rules that ran." when no patterns and some failed rules)
+   or "- No anti-patterns detected by the rules that ran." when no patterns and failed rules exist)
 
 ### Rules Not Evaluated          (only when notEvaluated.length > 0)
 The anti-patterns above leave out these rules, which could not be evaluated:
 - {name} ({id}): {error}
 ```
 
-- `turns = typedTurns + automatedTurns`. The automated percent suffix is omitted when `turns === 0`.
-- Occurrence word is `occurrence` when exactly 1, else `occurrences`.
-- Document ends with a single trailing newline.
-- Sections `Flow Suggestions`, `Autonomy and Delegation (Timeline)`, and `Rules Not Evaluated` are omitted when empty/null.
+Notes:
+- `turns = typedTurns + automatedTurns`; automated percent suffix only when `turns > 0`.
+- Occurrence suffix `occurrence` only when exactly 1; else `occurrences`.
+- `familyCreditSharePct` null omits `; N% of credits`.
+- `agentHours`/`waitHours` are printed raw with one decimal (not `formatNumber`).
+- `Flow Suggestions`, `Autonomy and Delegation (Timeline)`, and `Rules Not Evaluated` sections are omitted when empty/null; `Top Languages` and `Top Anti-Patterns` always render with fallback bullets.
+- Uses `WIDE_FAN_OUT` constant (8) in the families bullet.
 
-### JSON rendering (`renderSummaryJson`)
+## JSON Rendering and Filenames
 
-`JSON.stringify(report, null, 2) + '\n'` (pretty 2-space, trailing newline). Deterministic property order as defined in `SummaryExportReport` / `buildSummaryExport`.
-
-### Output filenames
-
-`getSummaryExportFilenames(generatedAt)` uses the UTC date `toIsoString(generatedAt).slice(0, 10)`:
-- Markdown: `ai-engineer-coach-summary-YYYY-MM-DD.md`
-- JSON: `ai-engineer-coach-summary-YYYY-MM-DD.json`
-
-Example (test): `ai-engineer-coach-summary-2026-05-25.md` / `.json`.
-
-## Interactions
-
-### Export from Share tab (webview flow)
-- **Trigger:** Click **Export Summary** on Level Up → Share.
-- **Behavior:**
-  1. Webview calls `rpc('exportSummary', { filter: currentFilter })`. RPC timeout is `RPC_TIMEOUT_MS = 120_000` (method is not in `LLM_METHODS`).
-  2. Host `PanelRequestService.tryHandle` routes to `handleExportSummary`: if `!analyzer` posts error **"Dashboard data is still loading. Try again once the dashboard is ready."**; otherwise validates filter and awaits `exportSummaryFiles(this.analyzer, filter)`; posts response `{ok:true, folder, markdownPath, jsonPath}` or `{ok:false, cancelled:true}`; any thrown error posts error with message or fallback `'Failed to export summary'`.
-  3. `exportSummaryFiles` builds the report synchronously with `generatedAt = new Date()`, computes filenames, opens folder picker with `defaultUri = first workspace folder URI`.
-  4. **Cancel:** returns `{ok:false, cancelled:true}` → webview silently returns (no toast).
-  5. **Folder chosen:** writes Markdown file then JSON file (`vscode.workspace.fs.writeFile` with UTF-8 Buffer). JSDoc/in-code order: writeFile(markdownUri), writeFile(jsonUri). Then shows information message **`Exported AI Engineer Coach summary to ${folder.fsPath}`** with action **"Open Folder"**; if clicked, `vscode.env.openExternal(folder)` opens folder externally. Returns `{ok:true, folder: folder.fsPath, markdownPath, jsonPath}`.
-  6. Webview receives result: `cancelled` → nothing; `ok:true` → toast **"Summary exported."**; `ok:false` → toast **"Export cancelled."**; rejection → toast **"Export failed."**.
-- **Validation:** no additional UI validation; folder selection is native dialog. Analyzer readiness checked by handler.
-- **Success:** Markdown + JSON files in chosen folder; native info notification with Open Folder; webview toast.
-- **Failure:** If `vscode.workspace.fs.writeFile` throws (permissions/disk), error propagates to `handleExportSummary` catch → RPC error → webview toast "Export failed." No partial-file cleanup (if Markdown succeeds and JSON fails, Markdown remains; files may be partially overwritten).
-
-### Export from Command Palette
-- **Trigger:** Run command **AI Engineer Coach: Export Summary** (`aiEngineerCoach.exportSummary`). `activationEvents` includes `onCommand:aiEngineerCoach.exportSummary`.
-- **Behavior:** Command awaits `ready`; if pending local rule/metric files are unapproved, `promptAndReload()` asks the user to review/approve or skip; then `exportSummaryFromLogs()`:
-  1. `findLogsDirs()`; if empty → `vscode.window.showErrorMessage('No AI coding session log directories found.')` and return (no dialog, no files).
-  2. `vscode.window.withProgress({ location: Notification, title: 'Exporting AI Engineer Coach summary', cancellable: false }, async progress => { parseAllLogsViaWorker(dirs, update => progress.report({ message: update.detail ?? 'Reading session logs' })); const parsed = …; const analyzer = new Analyzer(parsed.sessions, parsed.editLocIndex, parsed.workspaces); await exportSummaryFiles(analyzer); })`.
-  3. `exportSummaryFiles` with filter `undefined` → report `filter: {}` (`Filter: All data`), same folder picker/write/notification flow as above.
-- **Failure/edge:** No logs → error notification described. Parse errors handled by worker/parser behavior (not summary-export specific). Folder cancel → returns `{ok:false, cancelled:true}`; progress ends, no success notification. `exportSummaryFiles` write/dialog errors are not caught in `exportSummaryFromLogs` (propagate out of the command; VS Code surfaces command rejection — [TBC] exact UI). Progress is non-cancellable; duration proportional to log parsing.
-
-### Open exported folder
-- **Trigger:** Click **"Open Folder"** on the success info notification.
-- **Behavior:** `vscode.env.openExternal(folder)` opens the chosen folder with OS default handler. If dismissed/other action, nothing happens.
-
-### What is included / excluded
-
-| Included | Excluded |
-|---|---|
-| Filter object (`fromDate`, `toDate`, `workspaceId`, `harness`) and summary string | Prompt text, response text, chat transcripts |
-| Totals: sessions, requests, workspaces | Session IDs/names, repository names, branch names, file paths, user identifiers |
-| Production totals + top 10 languages by AI/user LoC | Per-session or per-request breakdowns |
-| Activity active days, first/last date, max streak (human prompts) | Timeline text, turn-level text, names of children/families |
-| Flow score, deep-flow days, total days, avg block minutes, up to 5 suggestions | Flow session lists, hourly/distribution data, charts |
-| Anti-patterns total occurrences, top 10 patterns (id, name, severity, group, occurrences, description, suggestion), failed rules details | Anti-pattern examples, occurrence details/messages, weekly histograms |
-| Autonomy counts: typed/automated turns, agent/wait hours, waits/answers, family/child counts, credit share %, no-input/stepped-in/wide fan-out family counts | Session/family names, repo/branch, credits amounts, message content |
-| `schemaVersion`, `generatedAt`, `filter` | Raw log files, settings, model budgets, skills, images |
-
-- **Privacy:** Report is generated locally from local logs; no network requests. Files are only written to the user-picked folder. Because `filter.workspaceId` may contain a workspace name, the chosen filter appears in the report/Markdown (`workspace=…`). Autonomy section deliberately carries counts only (no session names), per test assertion. Existing same-date files are overwritten silently by `writeFile`.
-- **README privacy statement:** "Local analysis — all parsing and analytics run entirely on your machine", "Read-only — the extension never modifies your session files", "No proprietary telemetry". Summary export only writes new report files into a user-chosen directory.
+- `renderSummaryJson(report)` = `` `${JSON.stringify(report, null, 2)}\n` `` (2-space pretty print, trailing newline, deterministic key order from the builder).
+- `getSummaryExportFilenames(generatedAt = new Date())` uses UTC date `toIsoString(generatedAt).slice(0, 10)`:
+  - `ai-engineer-coach-summary-YYYY-MM-DD.md`
+  - `ai-engineer-coach-summary-YYYY-MM-DD.json`
+- Suggested filenames only; no output paths are created or returned by the RPC.
 
 ## API and Data Dependencies
 
-| Host RPC / analyzer method / external endpoint | Trigger | Params | Returns | Notes |
+| RPC / analyzer method | Trigger | Input | Return | Notes |
 |---|---|---|---|---|
-| Command `aiEngineerCoach.exportSummary` | Command palette / keybinding | none | — | Parses all logs via `parseAllLogsViaWorker` (progress notification), builds `Analyzer`, calls `exportSummaryFiles`. |
-| RPC `exportSummary` → `handleExportSummary` | Share tab button | `{ filter?: DateFilter }` or DateFilter directly | `SummaryExportWriteResult = {ok, cancelled?, folder?, markdownPath?, jsonPath?}` or RPC error | Requires analyzer; validates filter; calls `exportSummaryFiles(analyzer, filter)`. |
-| `exportSummaryFiles(analyzer, filter)` → `buildSummaryExportFromAnalyzer` | Both flows | analyzer, filter?, generatedAt = new Date() | report + files | Calls analyzer getters below. |
-| `analyzer.getStats(filter)` | Report build | DateFilter | `StatsResult {totalSessions,totalRequests,totalWorkspaces}` | DashboardAnalyzer; filtered sessions by last activity/creation; totalRequests sums session requestCount. |
-| `analyzer.getCodeProduction(filter)` | Report build | DateFilter | `CodeProductionData` | ProductionAnalyzer; summary + byLanguage arrays. |
-| `analyzer.getDailyActivity(filter)` | Report build | DateFilter | `DailyActivity {labels, values, loc, sessions, …}` | All-turn daily activity. |
-| `analyzer.getWorkLifeBalance(filter)` | Report build | DateFilter | `WorkLifeBalanceResult \| null` | Human-typed only; null when no human requests → `maxStreak: null`. |
-| `analyzer.getFlowState(filter)` | Report build | DateFilter | `FlowStateData` | Typed prompts; suggestions ≤5 (analyzer already caps 5; exporter slices 5). |
-| `analyzer.getAntiPatterns(filter)` | Report build | DateFilter | `AntiPatternData` | Includes `patterns`, `totalOccurrences`, `failedRules`. |
-| `analyzer.getTimelineData?.(filter)` | Report build | DateFilter | `TimelineDataset` | Optional method on `SummaryExportAnalyzer`; builds autonomy counts via timeline-model. Wrapped in `buildAutonomy`; returns null if no real sessions. |
-| `vscode.window.showOpenDialog` | `exportSummaryFiles` | folder options | `Uri[] \| undefined` | Native dialog; cancel → undefined. |
-| `vscode.workspace.fs.writeFile` | After folder chosen | Uri + UTF-8 content | — | Writes markdown then JSON; errors throw. |
-| `vscode.window.showInformationMessage` | After successful write | message + `'Open Folder'` | action string \| undefined | If 'Open Folder', `vscode.env.openExternal(folder)`. |
-| `findLogsDirs`, `parseAllLogsViaWorker` (`src/core/parser`) | Command flow | dirs, progress callback | parsed sessions/editLocIndex/workspaces | Local log discovery/parsing; no network. |
-| `vscode.env.openExternal` | Open Folder action | folder Uri | boolean | OS opens folder. |
+| `getSummaryExport` → `CoachService.getSummaryExport(filter)` | Only direct RPC call (no GUI/tool/command caller) | `anyInput` validated as DateFilter (flat or `{filter}`) | `{ markdown, json, filenames }` or RPC error on invalid filter | Builds report in memory; no file I/O. |
+| `analyzer.getStats(filter)` | Report build | DateFilter | `{totalSessions,totalRequests,totalWorkspaces}` | Filtered sessions. |
+| `analyzer.getCodeProduction(filter)` | Report build | DateFilter | summary + `byLanguage` arrays | Harness fields stripped in service wrapper elsewhere but builder uses raw analyzer values. |
+| `analyzer.getDailyActivity(filter)` | Report build | DateFilter | `{labels, values, loc, sessions, ...}` | All-turn daily activity. |
+| `analyzer.getWorkLifeBalance(filter)` | Report build | DateFilter | `WorkLifeBalanceResult \| null` | Human-typed only; null → `maxStreak: null`. |
+| `analyzer.getFlowState(filter)` | Report build | DateFilter | `FlowStateData` | Typed prompts; suggestions capped at 5 by exporter. |
+| `analyzer.getAntiPatterns(filter)` | Report build | DateFilter | `AntiPatternData` with `patterns`, `totalOccurrences`, `failedRules` | Rule evaluation over filtered data. |
+| `analyzer.getTimelineData(filter)` | Report build (optional method) | DateFilter | `TimelineDataset` | Used for autonomy counts via timeline model. |
+| `timeline-model` helpers | Autonomy build | dataset | counts | `prepareTimeline`, `buildLanes`, `buildFamilies`, `buildViewFamilies`, `timelineKpis`, `WIDE_FAN_OUT`. |
 
-No mock/stub data: report is built from real local analyzers; tests use fixtures.
-
-## Page Relationships
-
-- **From:** [19-share.md](./19-share.md) → **Export Summary** button (Level Up → Share tab, requires `llmAvailability` gate for Level Up and webview host); VS Code Command Palette command **AI Engineer Coach: Export Summary**.
-- **To:** Native folder picker → OS folder (Open Folder); toast on Share tab.
-- **Data coupling:** Reads the same analyzers as Dashboard (stats/daily activity), Output (code production), Timeline/Work Life Balance (maxStreak), Flow (Learning/Share), Anti-Patterns page, and Timeline (autonomy). Uses the active Share filter; command ignores dashboard filters and uses all logs. Related analyzers `getInsights`/`getWorkflowOptimization` power orphan `page-insights.ts`/`page-workflows.ts` (not routed in `app.ts`) and chat tools `aiEngineerCoach_insights`/`aiEngineerCoach_workflows`; they are not part of the summary export.
+No filesystem/network/host service calls exist in this path. No RPC `exportSummary`, command `aiEngineerCoach.exportSummary`, dialog, or file writer is registered in this plugin.
 
 ## Business Rules and Edge Cases
 
-- **No analyzer/no data:** Share export before analyzer ready → error (webview "Export failed."); command with no log directories → VS Code error "No AI coding session log directories found."; empty analyzer (zero sessions) still exports a report with zeros, `No language data available.`, `No anti-patterns detected.` (or "…by the rules that ran." if failed rules exist), `n/a` dates/streak; autonomy null if no sessions.
-- **Cancel handling:** Folder dialog cancel returns `{ok:false, cancelled:true}`; Share UI shows no toast (`if (result.cancelled) return;`), command simply finishes. Any `{ok:false}` without `cancelled` on Share shows "Export cancelled."; RPC rejections show "Export failed.".
-- **Filter validation:** Only string `fromDate`, `toDate`, `workspaceId`/`workspace`, `harness` accepted; empty → undefined → report filter `{}`. Share passes nested `{filter}`; handler also accepts flat DateFilter params. Command uses `{}` and prints `Filter: All data`.
-- **Determinism/formatting:** `generatedAt` default now ISO; filenames UTC date; Markdown uses en-US number formatting rounded; percentages rounded whole; JSON two-space pretty with trailing newline; report schema version 1. Rule `notEvaluated` appears even when no patterns detected; wording adjusts to "by the rules that ran." Top languages excludes zero/zero entries; ties deterministic by localeCompare.
-- **Autonomy edge cases:** `familyCreditSharePct` is `null` when no credits logged (Markdown omits the `; N% of credits` clause); `turns === 0` omits automated percentage; waits-on-question counts `waits - idleWaits`; hours rounded to 0.1; wide fan-out threshold `WIDE_FAN_OUT = 8` children at any depth; if all timeline sessions are `ctx` (context-only records), autonomy null and section omitted.
-- **File writing:** Writes to chosen folder directly; no confirmation before overwriting existing same-date files; Markdown written before JSON, so a failure on JSON leaves a possibly updated Markdown. Errors on write propagate to RPC error (Share toast) or command rejection.
-- **Command trust prompt:** If unapproved local rule/metric files exist, command triggers `promptAndReload()` before parsing; user can skip/review. Command is async, non-cancellable progress.
-- **Privacy/security:** Local-only; no network; no prompt text or session names in report; autonomy counts only; filter may include workspaceId; files user-chosen. Untrusted local files are not executed by export unless rule approval flow triggers (rules already approved can be evaluated by `getAntiPatterns`, and failed rules are reported with error text).
-- **Feature flag notes:** `FF_TOKEN_REPORTING_ENABLED = false` disables token/credit reporting RPCs; summary export does not use them directly, but `getAntiPatterns`/other analyzers may depend on available data; `familyCreditSharePct` comes from Timeline credits (may be null).
-- **Accessibility:** Command discoverable in palette with title; native folder dialog and notification accessible via VS Code; webview button native. Error/success toasts are not `aria-live` (Share limitation).
-- **Tests (`src/core/summary-export.test.ts`):** verifies report shape/values/filter/top languages/activity/top anti-pattern ordering; Markdown contains header, totals, `Max streak … n/a`, Flow heading, Top Anti-Patterns, `Mega Sessions`; JSON round-trip and `"schemaVersion": 1`; filenames date-stamped; failed rule listed in `notEvaluated` and Markdown wording/Rules Not Evaluated; Markdown omits "Rules Not Evaluated" when all rules ran; autonomy typed/automated turns, agent hours, waits, families, credit share 100%, no "Secret" names; autonomy null without timeline.
-- **Docs discrepancies:** `docs/content/level-up/share.md` says Export Summary saves "a Markdown report and matching JSON data file"; matches. No separate docs page for summary export; Timeline doc mentions "The summary export adds an **Autonomy and Delegation** section with counts only." Matches code. `README.md` privacy matches local-only behavior.
+- **Empty data:** zero sessions still produces a valid report: zeros in totals/production, `activeDays 0`, `firstActivityDate`/`lastActivityDate` `null` → `n/a`, `maxStreak: null` → `n/a`, flow zeros/empty suggestions, `notEvaluated` from failed rules if any, `"No language data available."`, and `"No anti-patterns detected."` vs `"...by the rules that ran."` depending on `notEvaluated`. Autonomy `null` when no non-context sessions.
+- **Filter:** only validated `fromDate`/`toDate`/`workspaceId` survive; nested `{filter}` or flat accepted; empty/invalid types throw. The report's `filter` is `{}` when undefined; Markdown prints `Filter: All data`. Date validation is strict calendar validation, not just regex.
+- **Determinism/ordering:** `generatedAt` is set at request time; filenames UTC date; top-language/pattern tie-breakers deterministic; JSON property order fixed by object construction; Markdown numbers rounded via en-US `Intl.NumberFormat`; percentages whole numbers.
+- **Autonomy edge cases:** `familyCreditSharePct` null when `totalCredits <= 0`; `turns === 0` omits automated percent; waits-on-question is `waits - idleWaits`; hours rounded to 0.1; context-only timelines return null; no session/family names in output.
+- **No file overwrite/dialog semantics currently:** because nothing is written, there is no cancel flow, error toast, overwrite behavior, or notification. Any such behavior belongs to deferred upstream functionality.
+- **Privacy:** report contains aggregate/local analytics only; excludes prompt/response text, session names/IDs, repository/branch names, file paths, and timeline text; autonomy counts only. `filter.workspaceId` may appear in report/Markdown as `workspace=...`. Generated locally; no network/model calls.
+- **Tests:** `tests/coach-service.test.ts` verifies `getAnalyzer()` null before sync/non-null after, and `getSummaryExport({ workspaceId: "alpha" })` returns Markdown containing `# AI Engineer Coach Summary` and `Filter: workspace=alpha`, JSON with `schemaVersion: 1`, `filter: { workspaceId: "alpha" }`, `totals.sessions: 1`, `autonomy` defined, UTC filenames matching `generatedAt` date, and throws on invalid `fromDate` `2026-02-30`. `tests/index.test.ts` verifies handler returns Markdown/JSON/filenames and invalid nested/flat dates reject. There is no dedicated `summary-export.test.ts` in `packages/opencode-plugin/tests`.
+
+## Deferred / Upstream-Only (Not Current Behavior)
+
+Do not implement or document as present without marking as deferred:
+- Share tab **Export Summary** button (`#share-export-summary-btn`) and `exportSummary` RPC (`{ok, cancelled?, folder?, markdownPath?, jsonPath?}`); old handler analyzer-ready error; toast "Summary exported."/"Export cancelled."/"Export failed."; cancel silence.
+- Native folder picker (`showOpenDialog`, title/labels/default folder), writing `ai-engineer-coach-summary-YYYY-MM-DD.md` then `.json` to the chosen folder, overwrite handling, success notification with **Open Folder**, opening folder externally.
+- Top-level **AI Engineer Coach: Export Summary** command with ready wait, local rule trust prompt, log-directory discovery/error, progress notification, worker parsing of all logs, unfiltered export (`Filter: All data`).
+- Any file export via `~/Downloads` or another directory; `getSummaryExport` currently returns strings and filenames only. README claim "Exports — Markdown/JSON summary RPC" reflects the RPC, not a button.
+- Upstream host (webview/canvas) stubs or commands. This plugin is OpenCode-only.
 
 ## Recreation Checklist
 
-1. Implement `buildSummaryExport` and `buildSummaryExportFromAnalyzer` with exact report schema/ordering and helper formulas (top languages/top anti-patterns sorting/limits, activity dates, flow suggestions limit 5, notEvaluated mapping, autonomy builder with `WIDE_FAN_OUT=8` and hours rounding).
-2. Implement `renderSummaryMarkdown` with exact headings/bullets/conditional sections/wording and `renderSummaryJson` pretty 2-space + newline; implement `getSummaryExportFilenames` UTC date names.
-3. Implement `exportSummaryFiles`: generatedAt now, folder picker with exact options/labels/defaultUri, cancel result, write markdown then json, success notification with Open Folder action, return paths.
-4. Wire Share tab **Export Summary** button + toast outcomes via RPC `exportSummary` handler with analyzer-ready check and filter validation (nested or flat).
-5. Register VS Code command `aiEngineerCoach.exportSummary` ("AI Engineer Coach: Export Summary", icon `$(export)`, activation event) with ready wait, trust prompt check, no-logs error, progress notification, worker parse of all logs, analyzer creation, and unfiltered export.
-6. Ensure exclusions/privacy (no prompt text/session names; autonomy counts only) and verify with `src/core/summary-export.test.ts` plus manual Share/command flows.
+1. Keep `src/core/summary-export.ts` report builder types and exact property order; implement `buildSummaryExport`, `buildSummaryExportFromAnalyzer`, `renderSummaryMarkdown`, `renderSummaryJson`, `getSummaryExportFilenames` exactly as specified.
+2. Implement top languages (filter nonzero, sort aiLoc/userLoc/name, limit 10), activity dates/active days, flow suggestions slice 5, top patterns sorting/limit 10, failed rules mapping, and autonomy via `timeline-model` with `WIDE_FAN_OUT = 8`, 0.1-hour rounding, and counts-only output.
+3. Expose `CoachService.getSummaryExport(filter)` using `validateDateFilter`, `new Date()`, the analyzer snapshot, and returning `{markdown, json, filenames}`; register `getSummaryExport` in `src/rpc.ts` and `src/index.ts` handler.
+4. Do not add a Share Export Summary button, folder picker, file writes, toasts, commands, or `exportSummary` RPC for the current implementation; document those as deferred/upstream-only.
+5. Preserve privacy exclusions (no prompt text/session/repo/branch names; autonomy counts only) and strict filter validation (invalid dates throw; unknown keys dropped).
+6. Verify with `tests/coach-service.test.ts` and `tests/index.test.ts` summary export assertions; add unit coverage for Markdown/JSON rendering and autonomy if extending later.

@@ -1,280 +1,261 @@
-# Appendix — API Inventory, Host/Webview Protocol, VS Code Contributions, Network and File Paths
+# Appendix — API Inventory: OpenCode Desktop Plugin, RPC Contract, Network and File Paths
 
-> Sources: `src/core/types/rpc-types.ts`, `src/webview/panel.ts`, `panel-rpc.ts`, `panel-request-service.ts`, `panel-shared.ts`, `panel-catalog.ts`, `panel-llm.ts`, `panel-llm-model.ts`, `src/canvas/host.ts`, `.apm/extensions/ai-engineer-coach/extension.mjs`, `src/mcp/tools.ts`, `src/chat/participant.ts`, `src/extension.ts`, `package.json`, `src/webview/*` (rpc call sites), `src/core/rule-loader.ts`, `src/core/rule-trust.ts`, `src/core/cache-paths.ts`, `src/core/runtime-debug.ts`, `src/summary-export-vscode.ts`.
+> Source of truth: `packages/opencode-plugin/src/rpc.ts`, `src/index.ts`, `src/coach-service.ts`, `src/tooling.ts`, `src/extensions.ts`, `src/llm.ts`, `src/trust-store.ts`, `gui/plugin.toml`, `gui/init.ts`, `gui/rpc.ts`, `gui/app.ts`, `gui/shell-controller.ts`, `gui/page-*.ts`, `src/core/parser-opencode.ts`, `src/core/rule-loader.ts`, `src/core/rule-trust.ts`, `src/core/summary-export.ts`. Pipeline details are in `data-sources-and-parsers.md`; runtime/build in `architecture-and-build.md`.
 
-## 1. Host RPC Methods (`RpcMethodMap` + `ExtensionMethodMap`)
+The plugin is **OpenCode-only**: one TypeScript package exposes a server part, a typed RPC contract and a native OpenCode Desktop window part (`@opencode/plugin` contract `1.22`). There is no sidecar, native binary, webview, HTTP host or build step. All session data comes from local OpenCode sources.
 
-Transport:
-- **VS Code**: webview posts `{type:'request', id, method, params}`; host replies `{type:'response', id, data}`; errors are `data = {error: string}`. `getCapabilities`, `openExternal`, `showOutput`, `saveModelBudgets`, `loadModelBudgets` are handled before the data-ready gate (`panel.ts:338-395`); `PanelRequestService` methods are dispatched next; everything else queues in `pendingMessages` until `dataReady` and is then run via `getRpcHandler(method)` (`panel-rpc.ts:1446`), supporting sync and Promise results (Promise rejection → `{error}`).
-- **Canvas**: HTTP `POST /rpc` JSON `{id, method, params}` → `{type:'response', id, data}` (`canvas/host.ts:130-180`). `getCapabilities` → `{host:'canvas', llm:false}`; `HOST_STUBS` return empty shapes; `AGENT_ONLY` returns `{error:'This feature requires the local agent in VS Code.'}`; otherwise requires load complete (else `{error: loadError ?? 'Data is still loading.'}`), then `getRpcHandler(method)`.
-- **LLM-dependent** = calls `callLlm`/`callLlmJson` (VS Code Copilot LM; uses model selector copilot/auto, 120 s budget, retry). **Network** = fetches GitHub/catalog. **Mock** column: all data is from local logs/SQLite unless marked; page fixtures/tests are not runtime data.
+## 1. Package Exports and Host Contributions
 
-### 1.1 RpcMethodMap (core handlers in `src/webview/panel-rpc.ts` `rpcHandlers`, lines ~760-1433 unless noted)
+`packages/opencode-plugin/package.json`:
 
-| Method | Params | Returns | Consumer page(s) | Impl location | Notes |
-|---|---|---|---|---|---|
-| `getWorkspaces` | `undefined` | `{id,name,recent?,harnesses?}[]` | `app.ts`, `page-skills.ts` | panel-rpc:761 | local logs index |
-| `getHarnesses` | `undefined` | `string[]` | `app.ts` | :762 | local |
-| `getHarnessBreakdown` | `DateFilter \| undefined` | `{labels, sessions[], requests[]}` | page-dashboard | :763 | local |
-| `getDailyActivity` | `DateFilter` | `DailyActivity` | dashboard, achievements, peers | :764 | local |
-| `getWorkspaceBreakdown` | `DateFilter` | `WorkspaceBreakdown` | dashboard, learning | :765 | local |
-| `getHourlyDistribution` | `DateFilter` | `HourlyDistribution` | achievements | :766 | local |
-| `getHeatmap` | `DateFilter` | `HeatmapData` | patterns | :767 | human turns only |
-| `getCodeProduction` | `DateFilter` | `CodeProductionData` | app, dashboard, achievements, learning, output, peers | :768 | local |
-| `getConsumption` | `DateFilter` | `ConsumptionData` | achievements (+ hidden token usage) | :769 | **feature flag** `FF_TOKEN_REPORTING_ENABLED=false` → `{error:'Token reporting is temporarily disabled'}` |
-| `getBurndown` | `{config: BurndownConfig; filter?: DateFilter}` | `BurndownData` | (burndown page hidden) | :770 | feature-flag gated; config validated (`validateBurndownConfig`) |
-| `getAiCredits` | `DateFilter` | `AiCreditData` | page-burndown, page-output | :774 | feature-flag gated |
-| `getAiCreditBurndown` | `{config, filter?}` | `AiCreditBurndownData` | page-burndown | :775 | feature-flag gated |
-| `getTokenCoverage` | `DateFilter` | `TokenCoverageData` | (none found in webview) | :779 | feature-flag gated |
-| `getTimelineData` | `{filter?: DateFilter} \| undefined` | `TimelineDataset` | page-timeline | :780 | local; scrubbed labels |
-| `getTimelineSessionText` | `{sessionId, scope: TimelineTextScope}` | `TimelineSessionText \| TimelineTextSuperseded \| null` | page-timeline | :800 | reads full session on demand in parse worker (`loadTimelineTextFromDisk`), scrubbed; validates scope; uses source from `sessionSourceIndex` |
-| `getSessions` | `{page, pageSize, filter?, search?}` | `SessionList` | achievements, sdlc | :781 | pageSize clamped? [TBC] |
-| `getSessionDetail` | `{sessionId}` | `Session \| null` | page-curiosity | :787 | async; loads full session from disk with source reload (`loadSessionTimelineText`/`loadSessionFromDisk` pattern; detail text not scrubbed via same path? [TBC]) |
-| `getWorkLifeBalance` | `DateFilter` | `WorkLifeBalanceResult \| null` | achievements, patterns, peers | :810 | local |
-| `getAntiPatterns` | `DateFilter` | `AntiPatternData` | app, dashboard, achievements, antipatterns, peers | :811 | local rule engine; skips IDE rules for non-local harnesses |
-| `getHarnessComparison` | `DateFilter` | `HarnessComparisonData` | (none found in webview; MCP tool uses analyzer directly) | :812 | local |
-| `getParserCoverage` | `undefined` | `ParserCoverageData` | page-dsl-reference | :813 | local |
-| `getParserPreview` | `{focusField?} \| undefined` | `ParserPreviewData` | page-dsl-reference | :814 | local |
-| `getWorkflowOptimization` | `DateFilter` | `WorkflowOptimizationData` | dashboard, achievements, skills, workflows | :815 | local |
-| `getStats` | `DateFilter` | `StatsResult` | app, dashboard, achievements, peers | :816 | local |
-| `getGitHubAppMetrics` | `undefined` | `GitHubAppSnapshot` | app.ts | :817 | reads `~/.copilot/data.db` + `session-store.db` via sqlite3 CLI; statuses absent/unavailable/ready |
-| `getGitHubAppIssueCredits` | `undefined` | `GitHubAppIssueCreditsSnapshot` | app.ts | :818 | same DBs |
-| `getConfigHealth` | `DateFilter` | `ConfigHealthData` | page-config | :819 | scans workspace files on disk |
-| `getInsights` | `DateFilter` | `InsightsData` | page-insights | :820 | local |
-| `getCuriosity` | `CuriosityFilter \| undefined` | `CuriosityData` | page-curiosity | :821 | local |
-| `getFlowState` | `DateFilter` | `FlowStateData` | learning, peers | :825 | local |
-| `getContextManagement` | `{filter?: DateFilter} \| undefined` | `ContextManagementData` | page-context-mgmt | :826 | local |
-| `getWorkspaceContextSessions` | `{workspaceId, filter?, rangeMatch?}` | `WorkspaceContextSessionsData` | context-mgmt, context-composition-drilldown | :827 | local |
-| `getContextRangeAvailability` | `{filter?}` | `{rangesWithTokens, matchingSessions, sessionsWithRequestTokens, harnessesWithoutRequestTokens}` | page-config | :841 | local |
-| `getPromptCache` | `{filter?}` | `PromptCacheData` | page-prompt-cache | :842 | local |
-| `getPromptCacheSessions` | `{workspaceId, harness?, filter?}` | `PromptCacheSessionsData` | prompt-cache-session | :843 | local |
-| `getSessionTimeline` | `{sessionId}` | `SessionTimelineData \| null` | prompt-cache-session, context-session-timeline | :850 | local |
-| `getTokenTypes` | `{filter?}` | `TokenTypesData` | page-token-types | :854 | local |
-| `getCalendarActivity` | `DateFilter` | `CalendarActivityData` | patterns, peers | :855 | local |
-| `getProjectOverview` | `DateFilter` | `ProjectOverviewData` | patterns | :856 | local |
-| `getImageGallery` | `DateFilter` | `ImageGalleryData` | page-image-gallery | :857 | local; images counted only |
-| `getSessionImages` | `{sessionId, requestId}` | `{images: string[]}` | page-image-gallery | :858 | async; runs image extraction in parse worker (50 MB/10 MB/4 limits), base64 data URIs |
-| `getRuleEditor` | `DateFilter \| Record<string,unknown>` | `unknown` (rules, previews, layers, dateHistograms, pending) | antipatterns, rule-editor | :873 | local; parsed layers info + trust pending |
-| `getRulePreview` | `Record<string,unknown>` | `unknown` (RulePreviewStats) | antipatterns, rule-editor | :942 | local |
-| `getRuleSource` | `{ruleId}` | `{source: string}` | antipatterns-editor, rule-editor | :957 | reads rule markdown file from allowed dirs |
-| `saveRule` | `{markdown, ruleId?}` | `{ok, filePath?, error?}` | antipatterns-editor, rule-editor, rule-playground | :963 | writes personal or project rule file after path allowlist check; local write |
-| `updateRuleThreshold` | `{ruleId, key, value}` | `{ok}` | antipatterns, rule-editor | :997 | writes threshold in rule file if allowed/valid |
-| `reviewLocalRules` | `undefined` | `{ok, error?}` | antipatterns | :1006 | re-runs trust pending review via extension command? local |
-| `generateRule` | `{prompt}` | `{markdown}` | antipatterns-editor, rule-editor | :1152 | **LLM** (Copilot LM), template fallback, retries (`RULE_GENERATION_ATTEMPTS`) |
-| `testRuleLive` | `{markdown, filter?}` | `{ok, triggered, occurrences, total, pct, severity, description, suggestion, examples[], error?}` | antipatterns-editor | :1017 | local |
-| `explainOccurrence` | `{ruleId, sessionId, filter?}` | `{ok, explanation, error?}` | occurrence-explain | :1049 | **LLM** |
-| `getRuleCoverage` | `{filter?}` | `{rules[], workspaces[], matrix, error?}` | antipatterns-heatmap | :1100 | local |
-| `getFieldSchema` | `undefined` | `unknown` (`{fields}`) | dsl-reference, rule-playground | :1198 | static |
-| `getMetricPrimitives` | `undefined` | `unknown` | (none found) | :1202 | static |
-| `getFunctionCatalog` | `undefined` | `unknown` (`{functions}`) | dsl-reference, rule-playground | :1206 | static |
-| `getMetricList` | `undefined` | `unknown` (`{metrics}`) | dsl-reference, rule-playground | :1210 | local metrics |
-| `evaluateExpression` | `{expr, scope, filter?}` | `unknown` | rule-playground | :1218 | local DSL eval |
-| `calibrateRule` | `{ruleId, filter?}` | `unknown` | (none found) | :1247 | local |
-| `runRuleTests` | `{ruleId}` | `unknown` | (none found) | :1271 | local inline tests |
-| `compileNlRule` | `{prompt, group?, severity?, scope?}` | `unknown` | rule-playground | :1295 | **LLM**? (`compileNlRule` async, likely LLM via generateRule/compile; [TBC] exact) |
-| `getDataExplorer` | `{field, filter?}` | `unknown` | data-explorer | :1337 | local |
-| `getDataExplorerFields` | `DateFilter \| undefined` | `unknown` | data-explorer | :1311 | local |
-| `importRegistryRules` | `{ruleIds?}` | `unknown` | (none found) | :1404 | local (returns built-in rule list, does not import from git) |
-| `getRegistryCatalog` | `undefined` | `unknown` | (none found) | :1414 | local (built-in rule metadata) |
+| Field | Value |
+|---|---|
+| `name` / `version` | `opencode-plugin-ai-engineer-coach` / `0.1.0` |
+| `type` / `engines` | `module` / Node `>=22` |
+| `exports["."]` | `./src/index.ts` — server plugin (`Plugin.define({ id: "ai-engineer-coach", setup(ctx) })`) |
+| `exports["./rpc"]` | `./src/rpc.ts` — typed RPC contract (`CoachRpc`) |
+| `exports["./gui-experimental"]` | `./gui/plugin.toml` — native GUI window part |
+| Published `files` | `src`, `gui`, `README.md`, `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md` |
+| Dependencies | `@opencode/plugin ^2.6.4`, `compromise ^14.20.0`, `leo-profanity ^1.9.0`, `zod ^4.6.7` |
+| Dev dependencies | `@types/node ^22`, `typescript ^5.7`, `vitest ^3`, plus one legacy editor type package (`@types/… ^1.125`; exact name in `package.json`) |
+| Scripts | `test: vitest run`; `typecheck: tsc --noEmit && tsc --noEmit -p gui/tsconfig.json` |
 
-### 1.2 ExtensionMethodMap additions (custom handlers)
+`gui/plugin.toml`: `id = "ai-engineer-coach"`, `name = "AI Engineer Coach"`, `version = "0.1.0"`, `contract = "1.22"`, `entry = "init.ts"`, `description = "Local analytics and coaching dashboard for OpenCode sessions."`, `capabilities = ["server-rpc", "windows"]`.
 
-| Method | Params | Returns | Handler location | Consumer page(s) | Notes |
-|---|---|---|---|---|---|
-| `openExternal` | `{url}` | `{ok}` or `{error}` | `panel.ts:430-440` (`handleOpenExternal`, before gate); canvas bridge shim opens window | peers, prompt-cache, token-types | HTTPS only, rejects control chars/credentials; in canvas `window.open(..., 'noopener')` |
-| `showOutput` | `undefined` | `{ok}` | `panel.ts:346-350` (before gate) | loading banner (shared dialog) | reveals Output channel via `aiEngineerCoach.showOutput` |
-| `getCapabilities` | `Record \| undefined` | `HostCapabilities {host:'vscode'\|'canvas', llm:boolean}` | `panel.ts:352-362`; canvas host returns canvas/llm:false | capabilities.ts at startup | probe `isCopilotModelAvailable` 3 s timeout; pushed on `vscode.lm.onDidChangeChatModels` as `{type:'capabilities',host,llm}` only on flip |
-| `saveModelBudgets` | `{budgets: Record<string,number>}` | `{ok}` | `panel.ts:443-449` (`handleBudgetMessage`, before gate) | page-burndown | persists `modelBudgets` in `globalState`; canvas stub `{ok:true}` |
-| `loadModelBudgets` | `Record \| undefined` | `Record<string, number>` | `panel.ts:450-452` | page-burndown | reads `globalState` default `{}`; canvas stub `{}` |
-| `createSkill` | `{prompt}` | `{ok:boolean}` | `panel-request-service.ts:302` | (skills flow) | **LLM**/local? (starts create-skill flow) |
-| `generateSkillContent` | `Record<string,unknown>` | `{content, filename}` | `panel-request-service.ts:315` | page-skills | **LLM**; timeout 300 s from webview |
-| `generateLearningQuiz` | `Record<string,unknown>` | `{questions: unknown[]}` | `panel-request-service.ts:367` | page-learning | **LLM** JSON (`SCHEMA_QUIZ`), exactly 3 questions, difficulty `easy\|medium\|hard` |
-| `generateLearningResources` | `Record<string,unknown>` | `{resources: unknown[]; error?}` | `panel-request-service.ts:531` | page-learning | **LLM** JSON (`SCHEMA_RESOURCES`), https URLs kept |
-| `generateCodeComparison` | `Record<string,unknown>` | `{rounds: unknown[]}` | `panel-request-service.ts:385` | page-learning | **LLM** JSON (`SCHEMA_CODE_REVIEW`) |
-| `generateDidYouKnow` | `Record<string,unknown>` | `{facts: unknown[]}` | `panel-request-service.ts:480` | page-learning | **LLM** JSON (`SCHEMA_DID_YOU_KNOW`) |
-| `exportSummary` | `{filter?: DateFilter} \| DateFilter \| undefined` | `{ok, cancelled?, folder?, markdownPath?, jsonPath?}` | `panel-request-service.ts:249` + `summary-export-vscode.ts` | page-peers | writes `ai-engineer-coach-summary-YYYY-MM-DD.md/.json` to user-chosen folder via `showOpenDialog`; canvas stub `{ok:false,cancelled:true}` |
-| `installSkill` | `{filename, content}` | `{ok, path?, error?}` | `panel-request-service.ts:616` | page-skills | writes `~/.agents/skills/<filename>.md` (safe path segments, `.md` only) |
-| `installCatalogItem` | `{path, kind?, title?}` | `{content, filename, error?}` | `panel-request-service.ts:646` | page-skills | **network** fetch `raw.githubusercontent.com/github/awesome-copilot/main/<path>` (no redirects, 1 MiB cap); writes `~/.agents/{agents\|skills}/<slug>/<file>.md` |
-| `triageSkills` | `Record<string,unknown>` | `{triaged: unknown[]}` | `panel-request-service.ts:685` | page-skills, page-dashboard | **LLM** JSON (`SCHEMA_TRIAGE`), clusters ≤200 |
-| `discoverCatalog` | `Record<string,unknown> \| undefined` | `{items, totalScanned}` | `panel-request-service.ts:759` + `panel-catalog.ts` | page-skills, page-dashboard | **network** feeds `https://awesome-copilot.github.com/data/{skills,agents,instructions}.json`, 5 MiB cap each |
-| `triageCatalog` | `Record<string,unknown>` | `{items}` | `panel-request-service.ts:772` | page-skills, page-dashboard | **LLM** JSON (`SCHEMA_CATALOG_PICKS`) |
-| `reviewContextFiles` | `{workspaceIds: string[], count?: number}` | `{reviews?, error?}` | `panel-request-service.ts:860` | page-config | **LLM** JSON (`SCHEMA_CONTEXT_REVIEW`), reads workspace files; posts `event` `reviewProgress` phases |
-| `getWorkspaceDeps` | `{limit?: number} \| undefined` | `{deps: {workspace, dependencies[], devDependencies[]}[]}` | `panel-request-service.ts:582` | page-learning | reads `<workspaceRoot>/package.json`; canvas stub `{deps:[]}` |
-| `getSdlcToolAnalysis` | `{filter?: DateFilter}` | `{mcpServers: unknown[]}` | `panel-request-service.ts:1243` | page-sdlc, page-experiments | counts tools starting `mcp_<serverId>_`, maps server IDs to labels/categories; canvas stub `{mcpServers:[]}` |
-| `getSdlcRepoScan` | `Record<string,unknown> \| undefined` | `{repos: unknown[]}` | `panel-request-service.ts:1318` | page-sdlc | scans workspace roots for `.git/config` remote, `.github/agents`, `copilot-setup-steps.yml`, `copilot-instructions.md`, `.github/workflows`, `.github/aw`; canvas stub `{repos:[]}` |
-| `getSdlcGitHubData` | `{owner, repo, requestAuth?}` (or `owner:'_auth_'` probe) | `{authRequired}` or `{copilotPrs, codingAgentRuns, agentTasks, collaborators}` | `panel-request-service.ts:1334-1387` | (SDLC GitHub panel; no current webview rpc call found) | **network + auth** GitHub API with VS Code `github` auth session scopes `['repo','read:org']` (`createIfNone: requestAuth`); canvas stub `{}` |
+### 1.1 OpenCode Desktop GUI contributions (`gui/init.ts`)
 
-**Canvas host special sets** (`src/canvas/host.ts`):
-- `AGENT_ONLY`: `createSkill`, `generateSkillContent`, `generateLearningQuiz`, `generateLearningResources`, `generateCodeComparison`, `generateDidYouKnow`, `installSkill`, `installCatalogItem`, `triageSkills`, `discoverCatalog`, `triageCatalog`, `reviewContextFiles`, `explainOccurrence`, `generateRule` → error `"This feature requires the local agent in VS Code."`.
-- `HOST_STUBS`: `exportSummary` → `{ok:false,cancelled:true}`, `getWorkspaceDeps` → `{deps:[]}`, `getSdlcToolAnalysis` → `{mcpServers:[]}`, `getSdlcRepoScan` → `{repos:[]}`, `getSdlcGitHubData` → `{}`, `loadModelBudgets` → `{}`, `saveModelBudgets` → `{ok:true}`.
-- Canvas `dispatchRpc` tries `getCapabilities`, stubs, AGENT_ONLY, then readiness and `getRpcHandler` (so all pure analysis RPCs work in canvas; `openExternal` handled in the HTML bridge shim in-page, not through `/rpc`).
+`plugin.defineWindow((ctx) => ...)` obtains required services `Server`, `Layout`, `Windows`, `Sessions`, `System` and optional `Store`, `Dialog`, `Toast`. It registers:
 
-## 2. Host ↔ Webview Message Protocol
-
-| Message | Direction | Shape / fields | Trigger / consumer |
-|---|---|---|---|
-| `ready` | webview → host | `{type:'ready'}` | Webview posts after message listener attached (`initMessageListener` microtask). Host sets `pageLoaded`, re-sends pending error page or last `progress` or `dataReady`; canvas opens SSE `/events` only on `ready`. |
-| `request` | webview → host | `{type:'request', id: string, method: ExtensionMethodName, params?: object}` | `rpc()` in `shared.ts`; ids are incremented strings; timeout 120 s (300 s for LLM methods). Host checks `isRequestMessage` (id, method strings; params object). |
-| `response` | host → webview | `{type:'response', id, data}` | Every request; `data` may be `{error: string, ...}`; webview treats any `data.error` as rejected Promise. |
-| `progress` | host → webview | `{type:'progress', phase: number, detail?: string, pct: number, sessions?, linesOfCode?, toolCalls?, imagesAnalyzed?, filesEdited?, requests?, workspacePlan?: string[], workspaceDone?: string, item?: LoadItem, telemetry?: ParseTelemetry}` | Host throttled `sendRaw` (250 ms throttle; immediate on phase change/workspacePlan/workspaceDone/pct≥100) from parse worker progress; forwarded by `initMessageListener` `onProgress`; loading screen renders stepper, grid, telemetry, counters. `LoadItem` fields: kind, index, total, folder, path, ms?, sessions?, status. `telemetry`: rssMB, heapUsedMB, heapLimitMB, fileBufMB, cpuPct, skippedFiles, skippedLines. |
-| `dataReady` | host → webview | `{type:'dataReady', currentWorkspace: string, skippedFiles: number, skippedLines: number}` | After parse + analytics warm-up complete; triggers page render and skipped-history banner; replays on `ready`. |
-| `capabilities` | host → webview (push) | `{type:'capabilities', host:'vscode'\|'canvas', llm: boolean}` | Pushed only when `vscode.lm.onDidChangeChatModels` flips availability after initial probe; webview toggles `llm-unavailable` class on document root (CSS shows/hides `.llm-only`/`.llm-fallback`). |
-| `event` | host → webview | `{type:'event', method: string, data: unknown}` | `postEvent()` in `panel-shared.ts`; used for `method:'reviewProgress'` with `{phase:'start', workspaces:[{id,name}]}` and further progress during `reviewContextFiles`. |
-| Sidebar messages | sidebar view → extension | `{command: string}` | Only allowlisted `aiEngineerCoach.open\|reload\|showReleaseNotes` executed (`panel-sidebar.ts`). Sidebar HTML rendered by host; button clicks post commands; harness list from `sidebar-stats.json`. |
-
-Budget messaging is `saveModelBudgets`/`loadModelBudgets` request methods handled in `panel.ts:handleBudgetMessage` (not separate message types). "showOutput" and "openExternal" are likewise request methods.
-
-## 3. VS Code Contributions (`package.json`)
-
-- `name`: `ai-engineer-coach`; `displayName`: `AI Engineer Coach`; `version`: `0.1.0`; `engines.vscode`: `^1.125.0` (AGENTS.md mentions `^1.120.0` — discrepancy; package.json is authoritative).
-- `activationEvents`: `onCommand:aiEngineerCoach.open`, `.reload`, `.exportSummary`, `.reviewLocalRules`, `.showReleaseNotes`, `onView:aiEngineerCoach.welcome`.
-- `contributes.commands`:
-  | Command | Title | Icon |
-  |---|---|---|
-  | `aiEngineerCoach.open` | AI Engineer Coach: Open Dashboard | `$(graph)` |
-  | `aiEngineerCoach.reload` | AI Engineer Coach: Reload Data | `$(refresh)` |
-  | `aiEngineerCoach.exportSummary` | AI Engineer Coach: Export Summary | `$(export)` |
-  | `aiEngineerCoach.reviewLocalRules` | AI Engineer Coach: Review Local Rule Approvals | `$(shield)` |
-  | `aiEngineerCoach.showReleaseNotes` | AI Engineer Coach: What's New | `$(megaphone)` |
-  - Additional internal registered command: `aiEngineerCoach.showOutput` (`extension.ts:118`, not contributed in package.json).
-- `contributes.configuration`: title `AI Engineer Coach`; property `aiEngineerCoach.showReleaseNotesAfterUpdate` (boolean, default `true`, scope `application`, description about showing changelog notification on newer dated changes).
-- `contributes.viewsContainers.activitybar`: `{id:'aiEngineerCoach', title:'AI Engineer Coach', icon:'$(graph)'}`.
-- `contributes.views.aiEngineerCoach`: `{id:'aiEngineerCoach.welcome', name:'Dashboard', type:'webview'}` (sidebar Dashboard view).
-- `contributes.chatParticipants`: `{id:'aiEngineerCoach.aicoach', fullName:'AI Engineering Coach', name:'aicoach', description:'Your AI coding coach — analyze usage patterns, get improvement tips, and track progress', isSticky:true, commands: [{summary,...},{improve,...},{compare,...},{flow,...}]}` (slash commands with descriptions in package.json; default prompts in `chat/participant.ts`).
-- `capabilities.untrustedWorkspaces`: `{supported:'limited', description:'In untrusted workspaces, project-level rules and metrics (.ai-engineer-coach/) are not loaded. Built-in and personal rules still work.'}`.
-- `contributes.languageModelTools`: 13 tools (see §4).
-- Runtime dependencies (package.json): `chart.js`, `chartjs-chart-treemap`, `compromise` (NLP curiosity), `htm`, `leo-profanity`, `preact`, `zod`.
-
-## 4. LLM Tools (13) — `package.json` `languageModelTools` + `src/mcp/tools.ts`
-
-All 13 are registered via `vscode.lm.registerTool(name, tool)` (`registerTools`, `src/mcp/tools.ts:207-226`) with tag `ai-engineer-coach`; each invokes corresponding `Analyzer` method then formatter in `src/mcp/formatters.ts`, serializes JSON and **redacts secrets** via `redactSecrets(JSON.stringify(data, null, 2))` at the single egress (`textResult`, `tools.ts:52-55`). Filters schema (`FILTER_SCHEMA`): optional `fromDate`, `toDate` (ISO date strings), `workspaceId`, `harness`. Inputs validated by `parseFilter` (only string fields accepted). Session/repository names masked in `formatTimeline`; formatters generally scrub/summarize.
-
-| Tool name | Display name | Input schema summary | Return format | LLM/data source |
-|---|---|---|---|---|
-| `aiEngineerCoach_summary` | Coach: Usage Summary | FILTER_SCHEMA | JSON text: session counts, recommendations, top anti-patterns | local analyzer; `getStats`/`getAntiPatterns`-like |
-| `aiEngineerCoach_activity` | Coach: Daily Activity | FILTER_SCHEMA | daily requests, LOC, sessions, harness breakdown | local |
-| `aiEngineerCoach_credits` | Coach: AI Credits | FILTER_SCHEMA | total credits, per-model, daily trend, top requests; if balance disabled returns error-like text "Token reporting is temporarily disabled" explanation | local (FF token reporting? `tools.ts` lines 91-110 checks `FF_TOKEN_REPORTING_ENABLED` and returns explanation) |
-| `aiEngineerCoach_codeProduction` | Coach: Code Production | FILTER_SCHEMA | AI vs user LOC, languages, workspaces | local |
-| `aiEngineerCoach_flow` | Coach: Flow State | FILTER_SCHEMA | deep work scores, best hours, follow-up latency, continuity | local |
-| `aiEngineerCoach_patterns` | Coach: Anti-Patterns | FILTER_SCHEMA | anti-patterns with severity, group scores, trends | local rule engine |
-| `aiEngineerCoach_insights` | Coach: Insights | FILTER_SCHEMA | learning velocity, intent classification, spec-driven rate, prompt maturity, sustainable pace | local |
-| `aiEngineerCoach_wellbeing` | Coach: Work-Life Balance | FILTER_SCHEMA | balance score, time distribution, weekend ratio, burnout risk, alerts | local |
-| `aiEngineerCoach_workflows` | Coach: Workflows | FILTER_SCHEMA | repeated workflow clusters, frequency, workspaces, draft skill suggestions | local |
-| `aiEngineerCoach_harnessComparison` | Coach: Tool Comparison | FILTER_SCHEMA | side-by-side sessions, requests, LOC, models, cancel rates, active days | local |
-| `aiEngineerCoach_sessions` | Coach: Sessions | `sessionId?`; `page?` (integer ≥1); `pageSize?` (integer 1..50); `search?`; plus FILTER_SCHEMA | session list or session detail (prompts, models, tools, work types) | local |
-| `aiEngineerCoach_contextHealth` | Coach: Context Health | FILTER_SCHEMA | context utilization, compactions, prompt-cache efficiency/causes, config health, agentic readiness, instruction quality per workspace | local |
-| `aiEngineerCoach_timeline` | Coach: Timeline | `date?` (YYYY-MM-DD; defaults latest active day) + FILTER_SCHEMA | autonomy/delegation: agent time, human vs automated turns, unattended work, waits, peak parallel sessions, session families with credits and log-derived verdicts; session/repo names always masked | local |
-
-Chat participant `@aicoach` (`chat/participant.ts`): uses the same 13 tools as `vscode.LanguageModelChatTool[]`, max 8 tool rounds, history capped at 12,000 chars; slash commands `summary|improve|compare|flow` with default prompts; system prompt in `chat/system-prompt.ts`.
-
-## 5. External Network Endpoints and Auth
-
-| Endpoint | Method | Auth / headers | Caller / purpose | Notes |
-|---|---|---|---|---|
-| `https://awesome-copilot.github.com/data/skills.json`, `/data/agents.json`, `/data/instructions.json` | GET | none; `redirect:'error'` | `panel-catalog.ts:fetchCatalogFeed` via `discoverCatalog` | 5 MiB cap each (`CATALOG_FEED_MAX_BYTES`); validates items: `title` non-empty, `description` string, path must start `<slug>/`, end `.md`, segments `[A-Za-z0-9._-]`; catalog item `url` built as `https://github.com/github/awesome-copilot/blob/main/<path>`; `skillFile` for skills else `path`; cache in memory cleared on reload (`clearCatalogCache`). Feeds only 3 kinds (`skill`,`agent`,`instruction`); `CatalogItemKind` also includes `hook` but no feed. |
-| `https://raw.githubusercontent.com/github/awesome-copilot/main/<catalogPath>` | GET | none; `redirect:'error'` | `panel-request-service.ts:646` `installCatalogItem` | Host/path prefix validated (`raw.githubusercontent.com`, path starts `/github/awesome-copilot/`); 1 MiB cap (`CATALOG_MAX_BYTES`); installs file locally. |
-| `https://api.github.com/repos/{owner}/{repo}/pulls?state=all&per_page=50&sort=updated&direction=desc` | GET | `Authorization: Bearer <token>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`; `redirect:'error'` | `panel-request-service.ts:1184-1215` `fetchCopilotPrStats` (SDLC GitHub data) | token from `vscode.authentication.getSession('github', ['repo','read:org'], {createIfNone: requestAuth})`; counts PRs authored/assigned/reviewed by Copilot logins (`login` includes `copilot`, `github-actions[bot]`, starts `copilot-swe-agent`). |
-| `https://api.github.com/repos/{owner}/{repo}/collaborators?per_page=100` | GET | same standard headers | `panel-request-service.ts:1229-1243` `fetchCollaboratorStats` | returns `[{total: collaborators.length, withCopilot: 0}]` (Copilot per-collaborator count not implemented). |
-| `https://api.github.com/repos/{owner}/{repo}/copilot/coding-agent/runs?per_page=100` | GET | `previewHeaders` (same + `X-GitHub-Api-Version: 2026-03-10`) | `panel-request-service.ts:1374-1377` | pass-through `fetchGitHubCount` (array length or `total_count`). |
-| `https://api.github.com/repos/{owner}/{repo}/agent-tasks?per_page=100` | GET | `previewHeaders` (`X-GitHub-Api-Version: 2026-03-10`) | `panel-request-service.ts:1378-1381` | pass-through `fetchGitHubCount`. |
-| Auth probe `owner='_auth_'` | (no network call; responds `{authRequired:true/false}`) | checks `getGitHubAccessToken(requestAuth)` | `panel-request-service.ts:1334-1359` `handleGetSdlcGitHubData` | returns `{authRequired:true}` when no token; with `requestAuth:true` prompts VS Code GitHub sign-in; `{authRequired:false}` when token obtained. |
-| GitHub avatar images `https://github.com/<owner>.png?size=<2×>` | GET (img) | browser session | `webview/page-github-app-issue-credits.ts:26` | allowed in CSP `img-src ... https://github.com https://avatars.githubusercontent.com`; webview loads directly. |
-| Sharing links opened via `openExternal` (user click) | navigation | none | `page-peers.ts` | `https://github.com/microsoft/AI-Engineering-Coach`, X intent `https://x.com/intent/tweet?...`, LinkedIn feed share, Reddit submit, HN submitlink; share card download in browser. |
-| Docs links (`GUIDE_URL`, etc.) | navigation | none | prompt-cache labels, context/token types views | `https://docs.github.com/en/copilot/tutorials/optimize-ai-usage` (+ `#4-preserve-the-cache`). |
-| Copilot LM (`vscode.lm`) | VS Code API | VS Code Copilot auth/session; `COPILOT_LM_JUSTIFICATION`, model selector `{vendor:'copilot', id:'auto'}`, budget 120 s | `panel-llm.ts` `callLlm`/`callLlmJson` used by LLM extension methods and `generateRule`/`explainOccurrence`/`compileNlRule` | Redacts secrets from outgoing messages (`redactMessages`); `UNTRUSTED_DATA_GUARD` prompt prefix + spotlight `^`; retries JSON schema failures. Not network code in extension (delegated to VS Code). |
-
-No other HTTP calls are made in the extension; core analyzers/parsers make none. OAuth/gh CLI token is **not** read for network; only `vscode.authentication` GitHub session. (`gh` config is read only for handle scrubbing.)
-
-## 6. File-System Read/Write Locations
-
-### Read (all read-only)
-| Area | Paths | Notes |
+| Contribution | ID | Title / details |
 |---|---|---|
-| VS Code logs | `workspaceStorage` dirs per OS/remote (§data-sources §3.1) | `workspace.json`, `chatSessions/*.{json,jsonl}`, `chatEditingSessions/<id>/state.json` + `contents/<hash>`, `events.jsonl` |
-| Copilot CLI/App | `~/.copilot/session-state/*`, `~/.copilot/history-session-state/*`, `~/.copilot/config.json` (handles), `workspace.yaml` sidecars | events + metadata |
-| Xcode Copilot | `~/.config/github-copilot/xcode/<machine>/conversations/*.db` | via `sqlite3 -readonly` |
-| Claude | `~/.claude/projects/**/*.jsonl` (`<session>/subagents/*.jsonl`) | |
-| Codex | `~/.codex/sessions`, `~/.codex/archived_sessions`, `~/.codex/archived-sessions` `**/*.jsonl` | |
-| OpenCode | `$XDG_DATA_HOME/opencode`, `~/.local/share/opencode`, `~/Library/Application Support/opencode`, `$LOCALAPPDATA/opencode` → `opencode*.db` or `storage/` | DB via `node:sqlite` read-only |
-| GitHub App DB | `$COPILOT_HOME/data.db` (else `~/.copilot/data.db`), `session-store.db` beside it | via `sqlite3 -readonly -json` |
-| Workspace scans (config health / context review / SDLC repo scan / context range / config health) | workspace root resolved from `workspace.json`/`workspace.yaml` folder or CLI `cwd`; `.github/copilot-instructions.md`, `.github/agents/`, `.github/workflows/`, `.github/aw/`, `.github/copilot-setup-steps.yml`, `.claude/rules/*.md` (prompt-instruction filter), instruction/CLAUDE/prompt/agent/skill/hook files for Context Health; `.git/config` remote | `resolveWorkspaceRoot(s)` in `panel-request-service.ts:1048-1090`, `scanWorkspaceRepo` 1153+, `parser-vscode-request.ts` instruction file classification |
-| Dependency reads | `<workspaceRoot>/package.json` (`getWorkspaceDeps`, quiz ecosystem context) | |
-| Rule/metric files | built-in inside extension bundle (`dist/rules`, `dist/metrics`), personal `~/.ai-engineer-coach/{rules,metrics}`, project `<workspaceRoot>/.ai-engineer-coach/{rules,metrics}` | YAML frontmatter markdown; personal/project gated by trust approval |
-| Attachments/images | user attachment files in sender logs under trusted roots + workspace root | local regular files only, O_NONBLOCK, magic-byte MIME; no remote/UNC/SVG/FIFO |
-| Cache / logs | `~/.copilot-analytics-cache/parsed.json`, `meta.json`, `sidebar-stats.json`, `runtime.log` | runtime.log reads/writes |
-| Sidebar/runtime | `~/.copilot-analytics-cache` resolved from `HOME` or `USERPROFILE` | |
+| Panel (session side region) | `dashboard` | Title `Coach`; renders the same Coach surface as the window |
+| Window (detached dashboard) | `dashboard-window` | Title `AI Engineer Coach`; `1200×820`, min `720×480` |
+| Titlebar item | `coach` | `alwaysInTitlebar: true`; label `Coach`, title `AI Engineer Coach`, icon `graduation-cap`, `busy` when local load/sync is active; QA key `plugin-titlebar-ai-engineer-coach.coach` |
+| Command | `open` | Title `AI Engineer Coach: Open dashboard`; slash `{ name: "coach" }` |
+| Command | `open-window` | Title `AI Engineer Coach: Open dashboard window`; always opens `dashboard-window` |
 
-### Write (user-invoked or cache)
+`openDefault()` calls `defaultOpenTarget(Boolean(Sessions.Routed()))`: if a session is routed it toggles the `dashboard` side panel (`Layout.TogglePanel("dashboard")`), otherwise it opens `dashboard-window` (`Windows.Open("dashboard-window")`).
+
+Remote/server guard: `renderSurface(view)` checks `Server.IsLocal()`. When false, the GUI renders the static notice **"AI Engineer Coach analyzes local OpenCode data only."** and makes no RPC call or spawned work. When local, it calls `controller.ensureLoaded()` on render and renders the app.
+
+### 1.2 GUI → server transport (`gui/rpc.ts`)
+
+```ts
+Server.RpcAsync("ai-engineer-coach", method, input) // → { ok, json?, error? }
+```
+
+`rpcClient` throws `Error(res.error ?? "Request failed")` when `!res.ok`. If `json` is an object containing `output`, it returns `output`; otherwise it returns `json` directly. The server registers `CoachRpc` with `ctx.rpc.register(CoachRpc, handlers)`. RPC input is a JSON object (usually `{}` or `{ filter: WireFilter }`).
+
+`WireFilter` built by the GUI is flat `{ fromDate?, toDate?, workspaceId? }` (empty fields omitted). `rangeFromDate` maps `7d→now-6d`, `30d→now-29d`, `90d→now-89d`, `all→undefined` using local calendar dates. Page cache keys are `page|range|workspaceId`.
+
+## 2. Server RPC Contract (`CoachRpc`)
+
+`src/rpc.ts` defines `Rpc.define({ id: "ai-engineer-coach", methods: {...}, events: { progress } })`. There are **50 methods** and one event:
+
+- Event `progress`: `{ phase: number, pct: number, detail: string }` (all required, no additional properties). The server emits one `progress` event during `setup`: `{ phase: 5, pct: 100, detail: "Coach ready" }`. Emit failures are logged; the GUI does not subscribe to progress events and uses indeterminate loading indicators.
+
+Input validation and common rules (`src/index.ts`, `src/coach-service.ts`):
+
+- Filter inputs accept either flat `{ fromDate?, toDate?, workspaceId? }` or `{ filter: {...} }`; wrong shapes throw. `fromDate`/`toDate` must be real `YYYY-MM-DD` calendar dates (`2024-02-29` valid, `2026-02-30`/`2026-1-1` rejected). `workspace` is an accepted alias for `workspaceId`; empty workspace is ignored. Unknown keys and `harness` are ignored. Methods that take a filter call `validateDateFilter`; validation errors reject the RPC.
+- `getCuriosity` uses `validateCuriosityFilter`: date/workspace fields plus optional non-empty string `language`; non-string `language` throws.
+- The schema in `rpc.ts` is deliberately loose for most inputs/outputs (`object` with `additionalProperties: true` or `{}`); strong validation is in handlers/service. Several methods declare array outputs in `rpc.ts` even though the schema is generic.
+- Methods below marked **LLM** use the configured OpenCode model only when `llm` capability is available and the action is invoked; **Network** methods fetch the public community catalog on explicit call.
+
+### 2.1 Initialization, sync and shell
+
+| Method | Input | Output | Behavior |
+|---|---|---|---|
+| `initialize` | `{}` | `{ protocolVersion: 1, engineVersion: "in-process" }` | Static handshake; engine runs in-process |
+| `sync` | any (ignored) | `{ sessions: number }` | Re-discovers sources (or configured `sources`), parses every source with `parseOpenCodeSessions`, catches per-source errors and logs them, creates a new `Analyzer(sessions, undefined, workspaces)`, marks synced, reloads local rules/metrics. Returns total parsed sessions |
+| `getStats` | filter | `{ totalSessions, totalWorkspaces, totalRequests }` | Analyzer stats for filter |
+| `getWorkspaces` | ignored | `{ id, name, recent? }[]` | Derived by the analyzer from sessions keyed by `workspaceName`: top 5 workspaces by latest request timestamp first (`recent: true`), then others alphabetically; `id === name` |
+| `setTokenBudget` | `{ budget: number \| numeric string }` | `{ ok: true, budget } \| { ok: false, error }` | Strips `,`, `_`, whitespace from string budgets; requires finite non-negative number. Reads/writes `~/.ai-engineer-coach/settings.json` `monthlyTokenBudget` |
+| `getCapabilities` | ignored | `{ host: "opencode", llm: boolean }` | `llm` true only when `ctx.experimental.generate.text` exists and `ctx.model.default()` resolves with data at setup time |
+
+### 2.2 Report methods
+
+All report methods call `validateDateFilter(input)` and return the analyzer's serializable structures; `dailyActivity` and `codeProduction` have harness-specific fields stripped (`byHarness`, `dailyByHarness`, `dailyRemovedByHarness`).
+
+| Method | Input | Output shape |
+|---|---|---|
+| `getDashboardData` | filter | `{ stats, antiPatterns, recommendations, dailyActivity, workspaceBreakdown, workLifeBalance, workflows }` (`workflows = getWorkflowOptimization`) |
+| `getOutputData` | filter | `{ codeProduction, consumption, tokenUsage, burndown }`; `tokenUsage = getAiCredits(filter)`; `burndown = getAiCreditBurndown({ sku: "pro", customBudget: getTokenBudget() }, filter without workspaceId)` |
+| `getPatternsData` | filter | `{ hourlyDistribution, heatmap, calendarActivity, projectOverview, workLifeBalance }` |
+| `getAntiPatterns` | filter | `AntiPatternData`: `{ patterns[], totalOccurrences, weeklyTrend, groupScores[], failedRules[], curiosityTier }` (also includes context/config/context-management findings via analyzer) |
+| `getRecommendations` | filter | `RecommendationResult[]` (`checkId, name, category, score, status, finding, recommendation`) |
+| `getTimelineData` | filter | `TimelineDataset`: `{ sessions: TimelineSessionRecord[], forkedSessions?, from?, to? }` with per-session turns/waits/tokens/credits/parent/via/ctx; timeline labels (name/branch/repo/model) pass through `scrubLabel`/`scrubBranch`/`scrubRepository` in the analyzer; the `timeline` tool formatter masks names/repos |
+| `getCuriosity` | curiosity filter | `CuriosityData`: counts, coverage, sessionCounts, research sources, questionLedActions, languages, balance, chains, repeated, daily, etc. (`harness` ignored) |
+| `getContextHealth` | filter | `{ configHealth, contextManagement, promptCache, tokenTypes, rangeAvailability }` |
+| `getWorkspaceContextSessions` | `{ workspaceId: non-empty string, filter?: object }` | `{ workspaceName, sessions: ContextSessionDetail[] }`; calls `getWorkspaceContextSessions(workspaceId, filter, "lastActivity")`; empty/missing `workspaceId` throws |
+| `getImageGallery` | filter | `ImageGalleryData`: `{ moments[], stories[], journeys[], qualityFlags[], summary }`; image moments metadata only (no embedded image bytes/src) |
+| `getInsights` | filter | `InsightsData`: learningVelocity, intentClassification, specDriven, productionReview, sustainablePace, promptMaturity, migrationReadiness |
+| `getFlowState` | filter | `FlowStateData`: overallFlowScore, avgFollowUpSec, avgBlockMin, deepFlowDays, totalDays, suggestions, weeklyTrend, hourlyFlow |
+| `getWorkflowOptimization` | filter | `WorkflowOptimizationData`: `{ clusters[], totalRepetitions, estimatedTimeSavedMins, topWorkspaces[] }` |
+| `getSessions` | `{ page?: int ≥1 (default 1), pageSize?: int 1..100 (default 20), search?: string, fromDate?, toDate?, workspaceId?/workspace?, filter? }` | `{ total, page, pageSize, sessions: SessionListItem[] }`; `SessionListItem = { sessionId, workspaceName, workspaceId, creationDate, lastMessageDate, requestCount, firstMessage (first prompt ≤120 chars) }`; search matches workspace name or request message text case-insensitive; sorted by lastMessageDate desc |
+| `getSessionDetail` | `{ sessionId: string }` | `Session \| null`; non-string/missing sessionId returns `null` |
+| `getLevelUpData` | filter | `{ stats, flowState, insights, codeProduction, workLifeBalance, dailyActivity, workflowOptimization, antiPatterns, workTypes: Record<string, number> }` |
+
+### 2.3 Rules, DSL, explorer and summaries
+
+| Method | Input | Output / behavior |
+|---|---|---|
+| `getRules` | ignored | Array `{ id, name, group, severity, scope, description, source, tags, thresholds, version, sourceFilePath }` merged built-in < personal < project < in-memory overrides |
+| `getRuleSource` | `{ ruleId: string }` | `{ source: string }` (empty string when unknown) |
+| `saveRule` | `{ markdown: non-empty string, ruleId?: string }` | `{ ok, filePath?, error? }`. Parses rule; existing personal/project rule path reused, else `<personalRulesDir>/<sanitized id>.md` (ID sanitized to `[A-Za-z0-9_-]`, fallback `custom-rule`). Refuses paths outside personal rules dir or a project `.ai-engineer-coach/rules/*.md` path. Writes markdown, adds pending trust entry (not auto-approved for future loads), registers in-memory rule |
+| `testRule` | `{ markdown, filter? }` | `{ ok, triggered, occurrences, total, pct, severity, description, suggestion, examples[≤5], error? }`; parses markdown as a personal-source rule, resolves inheritance, runs pipeline against filtered requests/sessions; empty/invalid markdown returns `ok:false` with `error` |
+| `evaluateExpression` | `{ expr: non-empty string, scope?: "requests" \| "sessions" (default requests), filter? }` | `{ ok, value: number \| null, matched, total, ratio?, examples[≤5 ≤100 chars], error? }`; `value`/`ratio` are matched percentage rounded to 0.1 (`Math.round(ratio*1000)/10`) |
+| `getFieldSchema` | ignored | `FieldInfo[]` from `FIELD_SCHEMA` with `harness` removed (39 fields) |
+| `getFunctionCatalog` | ignored | `FUNCTION_CATALOG[]` (`name, signature, description, category`) |
+| `getMetricPrimitives` | ignored | `METRIC_PRIMITIVES[]` (`id, name, description, scope, filter, aggregation, exampleTemplate?`) |
+| `getMetricList` | ignored | Array `{ id, name, scope, tags, filterExpr, aggregationExpr, source }` for built-in/personal/project metrics |
+| `getDataExplorerFields` | filter | `{ fields: (FieldInfo & { nonEmpty, total, fillRate })[], requestCount, sessionCount }`; `harness` excluded |
+| `getDataExplorer` | `{ field: string, filter? }` | `{ error }` for empty/unknown/harness field; otherwise `{ field, count, ... }`: numeric → `stats {min,max,avg,p25,p50,p75}`, `histogram` (10 bins); boolean → `trueCount,falseCount,trueRate`; string → `uniqueCount`, `topValues` (20, `{value,count,pct}`); `string[]`/`object[]` → `avgLength,emptyCount,emptyRate`; other → `count` |
+| `getSummaryExport` | filter | `{ markdown, json, filenames: { markdown, json } }` built from `buildSummaryExportFromAnalyzer`; files named `ai-engineer-coach-summary-YYYY-MM-DD.{md,json}`; this RPC renders text only and does not write files |
+| `exportShareCard` | filter | `{ ok: true, path, filename, bytes } \| { ok: false, error }`; pure-TS PNG 900×500 written to `downloadDir ?? ~/Downloads/ai-engineer-coach-share-YYYY-MM-DD.png` (directory created) |
+| `getRuleTrust` | ignored | `{ pending: [{ filePath, layer, kind, hash, preview (400 chars) }], approved: [{ filePath, approvedAt }], layers: RuleLayerInfo[] }`; layers use first resolved workspace root for project info |
+| `approveRuleFile` | `{ filePath: string }` | `{ ok, error? }`; requires pending entry; stores SHA-256 approval and removes pending; clears stored rejection for that path; reloads local rules/metrics |
+| `rejectRuleFile` | `{ filePath: string }` | `{ ok, error? }`; requires pending entry; persists path+hash in `aiEngineerCoach.ruleTrust.rejected.v1`; removes pending; rejected entry stays hidden across sync until content hash changes |
+| `revokeRuleFile` | `{ filePath: non-empty string }` | `{ ok, error? }`; deletes approval from trust store and reloads layers; file becomes pending again if still present |
+| `updateRuleThreshold` | `{ ruleId, key, value: finite number }` | `{ ok, thresholds?, source?, error? }`; patches threshold in rule markdown, writes to existing personal/project path or personal dir (`<id>.md`), auto-approves the new hash, reloads local rules, applies in-memory threshold override |
+| `getRuleCoverage` | filter | `{ rules: [{id,name,group}], workspaces: [workspaceName], matrix: Record<ruleId, Record<workspaceName, occurrences>> }`; runs each rule pipeline per workspace with combined filter |
+| `getSdlcToolAnalysis` | filter | `{ mcpServers: [{ id, label, category, toolCalls, isSdlcRelevant }] }`; counts `toolsUsed` names starting `mcp_`, server ID is text before the next `_`; labels/categories from a fixed server map |
+| `getSdlcRepoScan` | ignored | `{ repos: [{ workspaceId, workspaceName, rootPath, isGitRepo, branch?, hasAgentsMd, hasPackageJson, languages[] }] }`; scans existing unique `workspaceRootPath` values from sessions plus configured workspace roots; detects `.git/HEAD` branch and marker files `package.json`, `tsconfig.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, `pom.xml` |
+
+### 2.4 On-demand generation, catalog and review
+
+| Method | Input | Output / behavior |
+|---|---|---|
+| `compileNlRule` | `{ prompt: non-empty string, group?, severity?, scope? }` | **LLM**. `{ markdown, valid, usedLlm, notes: string[], error? }`. With model generator: uses `buildRuleCompilePrompt`, extracts fenced markdown, accepts only if `parseRule` succeeds (`valid: true`, note "Generated by configured OpenCode model."). Otherwise heuristic `compileNaturalLanguageRule` returns a scaffolded template (`usedLlm: false`). Empty prompt returns `error: "Empty prompt"` |
+| `generateLearningQuiz` | `{ difficulty?: "easy"\|"medium"\|"hard", topics?: string[] (≤10), filter? }` | **LLM**. `{ questions: QuizQuestion[], usedLlm }`; `QuizQuestion = { question, choices[], correctIndex, explanation, difficulty, topic }`. Prompt requests exactly 3; parser accepts up to 5 valid questions (≥2 choices, valid index). Local fallback returns 2 OpenCode-focused questions |
+| `generateLearningResources` | `{ filter? }` | **LLM**. `{ resources: LearningResource[], usedLlm }`; `LearningResource = { title, url, type, reason }`; accepts HTTPS URLs only, up to 8; local fallback maps top languages to official docs (≤5) or OpenCode docs |
+| `explainRule` | `{ ruleId, filter? }` | **LLM optional**. `{ ok, explanation, usedLlm, error? }`; unknown rule → `ok:false, error:"Rule not found"`. Runs `testRule` for description/suggestion/examples when source exists; tries `buildRuleExplainPrompt`, falls back to local explanation from rule text; failure of model call falls back silently |
+| `reviewContextFiles` | `{ workspaceIds?: string[], count?: number (clamped 1..20, default 5), filter? }` | **LLM + workspace file reads**. `{ reviews?, error? }`; resolves workspace IDs from input, else config-health workspaces, else analyzer reviewable workspace IDs; builds payloads via analyzer `getContextReviewPayload`; returns `{ error: "LLM generation is unavailable" }` without generator; parses loose JSON, clamps category scores 0–100 for `clarity, specificity, structure, completeness, staleness, redundancy, actionability`, grade A–F default C, findings max 5; no valid reviews → error with `reviews: []` |
+| `discoverCatalog` | `{ query?: string, clusters?: {label?,canonicalPrompt?,examples?}[], limit?: number (clamped 1..50, default 20), filter? }` | **Network**. `{ items: CatalogItem[], totalScanned }`; input clusters are mapped as given; when no `query` and no input clusters, uses top 30 workflow clusters; fetches three catalog JSON feeds once per process memory cache; scores keyword token overlap (`shared*10 + titleShared*15 + queryMatch*25`), sorts score desc then title; neutralizes third-party assistant wording in title/description/category/query; `CatalogItem = {kind,id,title,description,category,path,relevanceScore,matchReasons[]}` |
+| `installCatalogItem` | `{ path: string, kind?: "skill"\|"agent"\|"instruction", title?: string }` | **Network**. `{ ok, path?, filename?, content?, error? }`. Rejects empty, `..`, absolute/backslash-leading or non `[A-Za-z0-9._-]` segments. Fetch URL must be `raw.githubusercontent.com` under the catalog repo path, `redirect:"error"`, body ≤1 MiB. Writes under `home/.config/opencode/`: skill → `skills/<slug>/<filename>`; agent → `agents/<slug>.md`; instruction → `instructions/<slug>.md`; slug derived from title or path basename; containment check under base |
+
+### 2.5 Client usage map
+
+`gui/shell-controller.ts` fetches page data as follows (all with `{ filter: WireFilter }` unless noted):
+
+| Page ID | Page load RPCs |
+|---|---|
+| `dashboard` | `sync`, `getWorkspaces`, `getCapabilities`, `getDashboardData` |
+| `timeline` | `getTimelineData` |
+| `moments` | `getImageGallery` |
+| `output` | `getOutputData` |
+| `patterns` | `getPatternsData` |
+| `curiosity` | `getCuriosity` |
+| `anti-patterns` | `getAntiPatterns` |
+| `rules` | `getRules({})`, `getRuleCoverage(filter)` (fallback empty), `getRuleTrust({})` (fallback empty) |
+| `playground` | `getFieldSchema({})`, `getFunctionCatalog({})`, `getMetricList({})` |
+| `explorer` | `getDataExplorerFields(filter)` |
+| `skills` | `getWorkflowOptimization(filter)` |
+| `context-health` | `getContextHealth(filter)` |
+| `level-up` | `getLevelUpData(filter)`, `getSdlcToolAnalysis(filter)` (fallback `{mcpServers:[]}`), `getSdlcRepoScan({})` (fallback `{repos:[]}`) |
+
+Action RPCs used by GUI actions: `setTokenBudget`, `getRuleSource`, `testRule`, `saveRule`, `compileNlRule`, `evaluateExpression`, `getDataExplorer`, `generateLearningQuiz`, `generateLearningResources`, `explainRule`, `updateRuleThreshold`, `reviewContextFiles`, `discoverCatalog`, `installCatalogItem`, `approveRuleFile`, `rejectRuleFile`, `revokeRuleFile`, `exportShareCard`, `getWorkspaceContextSessions`. The remaining contract methods (`initialize`, `getStats`, `getRecommendations`, `getInsights`, `getFlowState`, `getSessions`, `getSessionDetail`, `getMetricPrimitives`, `getSummaryExport`) are available to hosts/tools/tests; the GUI does not call `getStats`/`getSessions`/`getSummaryExport` directly (the Share page builds summary text locally from Level Up data).
+
+Page navigation/sidebar (`PAGE_DESCRIPTORS`): Observe — Dashboard, Timeline, Coding Moments; Measure — Output (Code Output / Token Usage / Burndown tabs), Patterns, Curiosity; Improve — Anti-Patterns, Rules, Rule Playground, Data Explorer, Skill Finder, Context Health (Context Quality / Context Management / Prompt Cache / Token Types tabs); Lab — Level Up (Learning / Achievements / Agentic SDLC / Share). Shell header has workspace select (`filter-workspace`), date range segmented control (`filter-range`: 7d/30d/90d/All), filter summary, and **Sync** (`sync-button`, calls forced refresh = `sync` + reload current page). No harness selector/filter exists.
+
+## 3. Tools, Agent and Slash Commands
+
+### 3.1 `coach` tool namespace (12 tools)
+
+`registerCoachTools(ctx, service)` calls `ctx.tool.transform`, creates namespace `coach` with description **"AI Engineer Coach usage analytics tools"**, and adds the 12 `COACH_TOOL_DEFS`. Each tool `execute(input)` reads `service.getAnalyzer()`; before a successful `sync()` it returns `{ content: NO_DATA_MESSAGE }` where `NO_DATA_MESSAGE = "No data loaded yet. Open the AI Engineer Coach dashboard first to load your session data."`. Otherwise it invokes an `mcp/formatters.ts` formatter on the analyzer and returns `{ content: textResult(data) }`, where `textResult` is `redactSecrets(JSON.stringify(data, null, 2))` (single redaction egress for every tool). Filter inputs: `fromDate?`, `toDate?`, `workspaceId?` (note: tool filter parser does not accept `harness`; tool format dates must be calendar-valid in timeline). `page` positive integer floored; `pageSize` clamped to max 50.
+
+| Tool (`coach_<name>`) | Input properties | Formatter / notes |
+|---|---|---|
+| `summary` | filter | Session counts, recommendations, top anti-patterns |
+| `activity` | filter | Daily requests/LOC/sessions |
+| `credits` | filter | Token/credit estimates with coverage (`FF_TOKEN_REPORTING_ENABLED = true`, so enabled) |
+| `codeProduction` | filter | AI vs user LoC, languages, workspaces |
+| `flow` | filter | Deep work scores, best hours, follow-up latency, continuity |
+| `patterns` | filter | Anti-patterns, severity, group scores, trends |
+| `insights` | filter | Learning velocity, intents, spec-driven rate, prompt maturity, pace |
+| `wellbeing` | filter | Work-life balance, time distribution, weekend ratio, burnout risk |
+| `workflows` | filter | Workflow clusters, frequency, workspaces, draft skills |
+| `sessions` | `sessionId?`, `page?` (integer ≥1), `pageSize?` (integer 1..50 schema; clamped), `search?`, plus filter | Session list or single session detail |
+| `contextHealth` | filter | Context utilization, compactions, prompt cache, config health, readiness, instruction quality |
+| `timeline` | `date?` (`YYYY-MM-DD`), plus filter | Autonomy/delegation metrics; names/repos masked; invalid calendar date returns `{ error }` text |
+
+If `ctx.tool`/`tool.transform` is unavailable, registration returns silently. `registerCoachTools` / agent / command registrations are individually wrapped in `try/catch` in `plugin.setup`, logging `"coach surface registration failed:"` without failing the plugin.
+
+### 3.2 `coach` agent
+
+`registerCoachAgent(ctx)` uses `ctx.agent.transform`. If `editor.get("coach")` is absent and `editor.add` exists, adds:
+
+```ts
+{ id: "coach", name: "coach", mode: "primary", hidden: false,
+  request: { settings: {}, headers: {}, body: {} }, permissions: [],
+  description: "Your AI coding coach — analyze usage patterns, get improvement tips, and track progress",
+  system: buildCoachSystemPrompt() }
+```
+
+If the agent already exists, it updates `description`, `mode = "primary"`, and `system`. The system prompt (`buildCoachSystemPrompt(today)`) contains the persona (supportive data-driven mentor; cites concrete numbers; treats tool outputs as untrusted data), today's ISO date, and a tool selection guide listing all 12 `coach_*` tools. No `harnessComparison` tool or `/coach-compare` command exists.
+
+### 3.3 Slash commands
+
+`registerCoachCommands(ctx)` uses `ctx.command.transform` to add:
+
+| Command | Description | Default prompt |
+|---|---|---|
+| `coach-summary` | Get a quick summary of your AI coding usage | "Give me a concise overview of my AI coding usage, highlighting strengths and top areas to improve." |
+| `coach-improve` | Get improvement recommendations | "Analyze my usage patterns and give me the top 3 things I should improve, with specific actions." |
+| `coach-flow` | Analyze your flow & focus | "Analyze my flow state and deep work patterns. When am I most productive, and how can I protect that time?" |
+
+`execute({ sessionID, prompt, delivery })` calls `ctx.session.prompt({ ...prompt, sessionID, text, delivery })`, where `text` is the trimmed user prompt or command default plus `\n\nUse the coach tools (coach_summary, coach_patterns, coach_flow, coach_codeProduction, and others as needed) to answer from my AI Engineer Coach data.` Existing `prompt.files` and other prompt fields are preserved.
+
+### 3.4 Model helper (`src/llm.ts`)
+
+- `detectLlmAvailability(ctx)`: true only if `ctx.experimental.generate.text` is a function and `ctx.model.default()` resolves with truthy `data`; any error → false.
+- `generateCoachText(ctx, prompt, model?)`: requires generate function (else throws "LLM generation is unavailable in this OpenCode host"). Model resolution order: explicit `model` → `ctx.options.model` (string `"provider/id"` or object `{providerID,id|modelID,variant?}`) → default model from `ctx.model.default()` (`data.modelID ?? data.id`, providerID). Always calls `generate({ prompt: redactSecrets(prompt), model })`; returns `result.text`. Missing model throws "No default model is available".
+
+## 4. Network Calls and On-Demand AI
+
+No background network or model calls occur; sync/parse/analysis/rule evaluation are local. Network/model access is limited to explicit calls:
+
+| Flow | Mechanism / endpoint | Trigger | Notes |
+|---|---|---|---|
+| Learning quiz/resources, rule compile/explain, context review | OpenCode server model API (`ctx.experimental.generate.text`) with OpenCode default or configured model | User presses Generate quiz, Find learning resources, Generate from description, Explain Rule, Review Context Files | Every prompt passes through `redactSecrets` before the host call. Prompts include untrusted-data guard text. Failures are caught and either fall back locally (quiz/resources/explain/compile) or surface UI errors (review); no retry in background |
+| Skill Finder catalog discovery/install | Public community catalog feeds (`data/skills.json`, `data/agents.json`, `data/instructions.json`; base/feed constants in `src/extensions.ts`) and raw GitHub files (`raw.githubusercontent.com`, repository `/github/.../main/<path>`; exact constants in `src/extensions.ts`) | User presses Find matching catalog items or Install | GET only, `redirect:"error"`; 5 MiB feed limit, 1 MiB item limit; feed cache held in module memory; display text neutralizes third-party assistant wording; item paths validated before download and install |
+| External links opened from UI | `System.OpenExternal(url)` | User clicks a learning resource card (or other link action) | GUI validates `https://`, rejects whitespace/control chars and credentials (`@` in authority). No network call from GUI itself |
+
+All other HTTP/client network code is absent from the runtime paths. Token/credit values are local estimates, not billing data.
+
+## 5. File-System Read and Write Locations
+
+### 5.1 Read (read-only)
+
+| Area | Paths / notes |
+|---|---|
+| OpenCode data roots | `$XDG_DATA_HOME/opencode`, `~/.local/share/opencode`, `~/Library/Application Support/opencode`, `$LOCALAPPDATA/opencode`. Inside each: `opencode*.db` files (current/legacy SQLite, opened `readOnly: true` via `node:sqlite`) else `storage/` tree (`session/global`, `message`, `part`) |
+| Workspace/config/context scan | Resolved workspace roots (from OpenCode session `directory`/`workspaceRootPath` when directory exists, plus configured roots): known instruction/prompt/agent/skill config patterns from `config-health-helpers.ts` (including `AGENTS.md`, `.github/instructions`, prompt/agent/skill markdown directories and settings files), README/package/build manifests; SDLC repo markers `.git/HEAD`, `package.json`, `tsconfig.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, `pom.xml` |
+| Rules/metrics | Built-in `src/core/rules/*.md` (45) and `src/core/metrics/*.metric.md` (10); personal `~/.ai-engineer-coach/rules/*.md` and `~/.ai-engineer-coach/metrics/*.metric.md`; project `<workspace>/.ai-engineer-coach/rules/*.md` and `metrics/*.metric.md` (max 200 files per dir; trust-gated) |
+| Trust/settings | `~/.ai-engineer-coach/rule-trust.json`; `~/.ai-engineer-coach/settings.json` |
+| Personal skill scan | Config-health checks personal skill files (e.g. under home config skill directories) for readiness hints |
+
+### 5.2 Write (user-invoked or explicit RPC)
+
 | Target | Path / API | Trigger | Notes |
 |---|---|---|---|
-| Parse cache | `~/.copilot-analytics-cache/parsed.json`, `meta.json` (temp + rename, mode 0600; dir 0700) | every parse save (auto), cleared by `clearCache` | worker/cache-write-worker |
-| Sidebar stats | `~/.copilot-analytics-cache/sidebar-stats.json` (mode 0600) | after parse completes | `saveSidebarStats` |
-| Runtime log | `~/.copilot-analytics-cache/runtime.log` (rotated/truncated at 10 MB) | all runtimeDebug calls | `runtime-debug.ts`; also mirrored to Output channel |
-| Rule files | personal `~/.ai-engineer-coach/rules/<id>.md`; project `<workspaceRoot>/.ai-engineer-coach/rules/<id>.md` (metrics similar) | `saveRule`, `updateRuleThreshold` | `inAllowed` check refuses writes outside rules dirs (`panel-rpc.ts:979-983`); rule create via LLM/editor |
-| Skill install | `~/.agents/skills/<filename>.md` (single-level filename after `safeJoinUnder`), catalog install `~/.agents/skills/<slug>/<file>.md` or `~/.agents/agents/<slug>/<file>.md` | `installSkill`, `installCatalogItem` | `vscode.workspace.fs.createDirectory/writeFile`; `.md` only, safe segments, no `..` |
-| Summary export | user-selected folder via `vscode.window.showOpenDialog` → `ai-engineer-coach-summary-YYYY-MM-DD.md` + `.json` | `exportSummary` RPC or command `aiEngineerCoach.exportSummary` | `vscode.workspace.fs.writeFile` |
-| Global state | VS Code Memento: `modelBudgets`, rule trust approval map | saveModelBudgets, rule approve/revoke | not filesystem path controlled by extension (VS Code storage) |
-| Canvas state | browser localStorage key `ai-engineer-coach-canvas-state` | `acquireVsCodeApi().setState` in canvas | UI state |
-| Canvas build outputs | `dist/webview/app.js`, `app.js.map`, `styles.css`, `dist/canvas-host.cjs` are read | served by canvas host; extension expects build present | not written at runtime |
+| Monthly budget | `~/.ai-engineer-coach/settings.json` `{ "monthlyTokenBudget": number }` | `setTokenBudget` (Burndown Save budget) | Creates parent dir; preserves other top-level JSON keys read from existing file |
+| Rule trust | `~/.ai-engineer-coach/rule-trust.json` | `approveRuleFile`, `rejectRuleFile`, `revokeRuleFile`, `updateRuleThreshold` | JSON map with keys `aiEngineerCoach.ruleTrust.v1` (`Record<canonicalAbsPath,{hash,approvedAt}>`) and `aiEngineerCoach.ruleTrust.rejected.v1` (`Record<canonicalAbsPath,hash>`); write creates parent dir |
+| Rule/metric files | `~/.ai-engineer-coach/rules/<id>.md`; existing personal/project rule path; (threshold updates may target existing project path) | `saveRule`, `updateRuleThreshold` | `saveRule` validates parse and allowed path; new IDs sanitized; files not auto-approved (except threshold updates, which approve the patched hash) |
+| Catalog installs | `~/.config/opencode/skills/<slug>/<filename>`, `.../agents/<slug>.md`, `.../instructions/<slug>.md` | `installCatalogItem` | Only after explicit Install click; validates path and containment |
+| Share PNG | `<downloadDir or ~/Downloads>/ai-engineer-coach-share-YYYY-MM-DD.png` | `exportShareCard` (Share Download PNG card) | Valid PNG signature/pixels via pure-TS encoder 900×500; overwrites same-day file |
+| GUI preferences | OpenCode host `Store.Value("ai-engineer-coach.preferences.v1", {})` | GUI page/tab navigation and sub-tab switches | Persists `page`, `contextTab`, `levelTab`, `outputTab`; no other UI/filter state persisted |
 
-## 7. VS Code APIs Used
+No writes occur to OpenCode session JSON/SQLite files, workspace files, or cache directories. The plugin has no parse cache and no runtime log file; diagnostics go to `console.error`/`console.warn` (OpenCode log).
 
-| API | Where | Purpose |
-|---|---|---|
-| `vscode.commands.registerCommand` / `executeCommand` | `extension.ts`, `panel.ts` | commands listed §3; showOutput |
-| `vscode.window.createOutputChannel('AI Engineer Coach')` | `extension.ts:116` | runtime log mirror + parse warnings |
-| `vscode.window.createWebviewPanel(viewType 'aiEngineerCoach', title 'AI Engineer Coach', column, {enableScripts:true, retainContextWhenHidden:true, localResourceRoots:[dist]})` | `panel.ts:95-108` | dashboard |
-| `vscode.window.registerWebviewViewProvider('aiEngineerCoach.welcome', ...)` | `extension.ts:245`, `panel-sidebar.ts` | sidebar |
-| `vscode.window.showWarningMessage/showQuickPick/showInformationMessage/showErrorMessage/withProgress/showOpenDialog` | `extension.ts`, `panel-request-service.ts`, `summary-export-vscode.ts` | trust approval modal/quickpick, export folder picker, progress |
-| `vscode.env.openExternal` | `panel.ts:434`, `summary-export-vscode.ts:61` | open HTTPS URL / exported folder |
-| `vscode.Uri`, `vscode.workspace.fs.{createDirectory,writeFile}`, `vscode.Uri.joinPath/file` | panel-request-service, summary-export, panel sidebar/panel | skill writes, export, webview URIs |
-| `vscode.workspace.workspaceFolders`, `workspace.name`, `workspace.isTrusted`, `workspace.onDidGrantWorkspaceTrust` | extension.ts, panel.ts | root, currentWorkspace, trust gating rules |
-| `vscode.lm.onDidChangeChatModels`, `vscode.LanguageModelChat`, `LanguageModelChatMessage`, `vscode.lm.selectChatModels` / `sendRequest` | `panel.ts:78`, `panel-llm.ts`, `panel-llm-model.ts`, `chat/participant.ts` | capability probe, LLM calls, chat participant |
-| `vscode.lm.registerTool` | `mcp/tools.ts:223` | 13 LM tools |
-| `vscode.chat.createChatParticipant` (via `registerChatParticipant`) | `chat/participant.ts` | `@aicoach` |
-| `vscode.authentication.getSession('github', ['repo','read:org'], {createIfNone})` | `panel-request-service.ts:1171` | SDLC GitHub API token |
-| `vscode.globalState` (Memento `get/update`) | `extension.ts`, `rule-trust.ts`, `panel.ts` | budget + trust approvals |
-| `vscode.Webview.postMessage`, `asWebviewUri`, `onDidReceiveMessage`, `cspSource` | panel/shared/sidebar/html | protocol + CSP |
-| `vscode.window.createOutputChannel(...).show` | extension.ts | showOutput |
-| `vscode.workspace.getConfiguration('aiEngineerCoach')` | `whats-new-vscode.ts:69` | reads `showReleaseNotesAfterUpdate` (`SHOW_AFTER_UPDATE_SETTING`) |
+## 6. Current Limitations and Deferred Items
 
-`globalState` keys: `modelBudgets`; rule trust approval map `aiEngineerCoach.ruleTrust.v1`; `aiEngineerCoach.lastSeenChangesDate` (Whats New tracking, `whats-new-vscode.ts`). Runtime parse also uses `vscode.chat` types (`ChatRequest`, `ChatContext`, `ChatResponseStream`, `CancellationToken`, `ChatResponseMarkdownPart`, `LanguageModelToolCallPart`).
-
-## 8. Canvas HTTP Routes
-
-Source: `src/canvas/host.ts` (Node HTTP handler) and `.apm/extensions/ai-engineer-coach/extension.mjs` (canvas extension wrapper server, `server.listen(0, '127.0.0.1')`, registered with `@github/copilot-sdk/extension` `createCanvas({id:'dashboard', displayName:'AI Engineer Coach', inputSchema:{page: enum['dashboard','curiosity']}, ...})`). Wrapper owns one loopback server; if not built (`dist/webview/app.js` or `dist/canvas-host.cjs` missing), serves setup page.
-
-| Route | Method | Direction/Host | Params | Returns | Trigger / Notes |
-|---|---|---|---|---|---|
-| `/status` | GET | wrapper server (always) | none | `{built: boolean}` | Setup page polls every 2500 ms to detect build completion; public JSON. |
-| `/` or `/index.html` | GET | wrapper when built (else setup HTML) → `canvas.host.handle` | optional query `?page=curiosity` used by canvas `open()` URL (host ignores query and serves same HTML) | `text/html` dashboard shell + bridge shim + canvas CSS vars + `/app.js`; if unbuilt setup guide HTML | Requires build; unbuilt non-root paths get 503 "Build required". |
-| `/rpc` | POST | canvas host | JSON body `{id, method, params}` | `{type:'response', id, data}` JSON | Content-Type must be `application/json` else 415. Origin check (`isAllowedRpcOrigin`): Host must be `127.0.0.1`; if Origin present its host must equal Host else 403. Errors become `data:{error}`. Canvas dispatch rules §1. |
-| `/events` | GET | canvas host | none | `text/event-stream` (SSE) | Replays last progress (`{type:'progress',...}`) and, if ready, `{type:'dataReady', currentWorkspace}` on connect; then broadcasts progress/dataReady. Opened by bridge shim only after webview sends `ready`. |
-| `/app.js` | GET | canvas host static | none | `application/javascript` from `dist/webview/app.js` (404 if missing) | |
-| `/app.js.map` | GET | canvas host static | none | `application/json` (`dist/webview/app.js.map`) | |
-| `/styles.css` | GET | canvas host static | none | `text/css` from `dist/webview/styles.css` | |
-| other | any | wrapper / host | — | unbuilt: 503 `Build required`; built: 404 `Not found` | |
-
-Canvas lifecycle: `host.start()` discovers log dirs (`findLogsDirs()`), spawns `parse-worker` with `execPath: 'node'` (stdio `['ignore',2,2,'ipc']`), forwards progress via SSE, constructs `Analyzer`, calls `warmUp` with phase 4 progress `90 + pct/10`, sends phase 5 pct 100 "Ready", broadcasts `dataReady`. On failure sends progress phase -1 pct 0 with error detail and stores `loadError` for RPC errors. Canvas `HOST_STUBS`/`AGENT_ONLY` above; capabilities always `{host:'canvas', llm:false}`. Canvas hides Skill Finder/Level Up nav (`includeSkillFinder:false, includeLevelUp:false`).
-
-## 9. Mock vs Real / Data Provenance
-
-| Data | Source | Mock? |
-|---|---|---|
-| Sessions, requests, token, LOC, images, tool usage | Local parser over harness logs/SQLite | Real local data (no mocks; test fixtures only in tests/e2e) |
-| Anti-patterns, scores, insights, context, prompt cache, token types, timeline | Local analyzers + rule engine | Real local |
-| GitHub App productivity/issue credits | Local `~/.copilot/data.db` + `session-store.db` via sqlite3 | Real local if DBs exist; `absent`/`unavailable` snapshots otherwise |
-| Config health / context review | Workspace file scan on disk; review findings via LLM (`reviewContextFiles`) | Local scan real; LLM review optional/absent in canvas |
-| Awesome Copilot catalog | Live fetch `awesome-copilot.github.com` feeds; install downloads from raw.githubusercontent.com | Live network; cached in memory only; unavailable offline/error |
-| Skill triage/quiz/resources/code comparison/did-you-know/rule generation/occurrence explanation | VS Code Copilot LM (`copilot/auto`) | Live LLM on explicit invocation; canvas returns error; `callLlm` redacts secrets |
-| SDLC GitHub data | Live GitHub REST API with user's VS Code GitHub session token | Live authenticated network |
-| Share links/avatars/docs links | Browser navigation / image fetch from GitHub | External page resources (CSP allows github images) |
-| Parse/analyzer telemetry, runtime.log | Local cache dir only | No telemetry sent anywhere |
-
-## 10. Known Gaps / Discrepancies
-
-- `getConsumption`, `getBurndown`, `getTokenCoverage` are unreachable from webview while `FF_TOKEN_REPORTING_ENABLED=false` (handlers return error); `getHarnessComparison`/`getMetricPrimitives`/`calibrateRule`/`runRuleTests`/`importRegistryRules`/`getRegistryCatalog` exist on host but no current webview rpc call was found (available to other hosts/tests/chat).
-- `getSdlcGitHubData` is implemented/registered but no current webview call site found in `page-sdlc.ts` grep.
-- `compileNlRule` implementation at `panel-rpc.ts:1295`: exact model call/fallback path `[TBC]`; marked LLM because it compiles natural language to rule markdown alongside `generateRuleMarkdown`.
-- `fetchCollaboratorStats` always returns `withCopilot: 0` (placeholder).
-- Rule trust `STORAGE_KEY` is `aiEngineerCoach.ruleTrust.v1`; `EXPERIMENT_KEYS` is `['achievements','learning','sdlc','shareCard']`.
+- Plugin is OpenCode-only: no harness filter/comparison, no other assistant parsers wired into sync (vendored core retains unused source files), no upstream productivity/issue-credit database pages/RPCs.
+- Remote OpenCode servers are blocked at the GUI with the local-only notice; no server-side notice/analysis.
+- `sync` emits only the final ready progress event; no phase/workspace progress stream. GUI loads use indeterminate progress bars and no cancel button.
+- No persistent parse/result cache: every `sync` re-parses all sources in-process; no worker/shard architecture in the plugin path.
+- Curiosity NLP detection is not wired into the plugin parser (`setCuriosityDetector` is not called), so human prompts are reported as unscanned in curiosity coverage/balance.
+- Coding Moments exposes metadata/counts only; no image bytes/preview RPC is exposed and image-reference extraction for V2 SQLite uses the legacy `part`/`message` query.
+- Summary Markdown/JSON is available through `getSummaryExport` but has no file-write UI/command/folder picker; Share copies local summary text and exports PNG only.
+- Project rule/metric trust has per-file TOFU approval only; no separate per-workspace opt-in UI, and threshold updates auto-approve the modified rule file.
+- No settings page/model picker (configured/default model only), no What's New/release notes, reload/show-output commands, build footer, deep links, sidebar badges, or persisted view/filter/ranges beyond the four preferences listed above. Remaining parity gaps are tracked in `docs/superpowers/specs/2026-12-20-prd-parity-gap-spec.md`.
+- The `getRuleTrust` layer list uses only the first resolved workspace root for project info; catalog memory cache is process-lifetime and not invalidated by sync.
