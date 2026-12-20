@@ -357,7 +357,7 @@ describe("GUI plugin wiring", () => {
 
     const titlebar = h.registrations.titlebarItems[0];
     expect(titlebar.alwaysInTitlebar).toBe(true);
-    expect(titlebar.show()).toMatchObject({ label: "Coach", busy: false });
+    expect(titlebar.show()).toMatchObject({ label: "Coach", icon: "graduation-cap", busy: false });
 
     h.setRouted(null);
     titlebar.run();

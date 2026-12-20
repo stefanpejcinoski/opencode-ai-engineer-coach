@@ -86,6 +86,7 @@ export default plugin.defineWindow((ctx) => {
     show: () => ({
       label: "Coach",
       title: "AI Engineer Coach",
+      icon: "graduation-cap",
       busy: Server.IsLocal() && coachBusy(controller.state()),
     }),
     run: () => openDefault(),

@@ -335,6 +335,10 @@ def main() -> int:
     args = parser.parse_args()
 
     TMP_ROOT.mkdir(parents=True, exist_ok=True)
+    try:
+        viewport_height = int(args.size.lower().split("x", 1)[1])
+    except (IndexError, ValueError):
+        viewport_height = 900
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     log_path = out_dir / "app.log"
@@ -671,7 +675,8 @@ def main() -> int:
             client,
             coach_window,
             lambda els: any(
-                el.get("text") == "Distribution" and el["rect"][1] < 820
+                el.get("text") == "Distribution"
+                and el["rect"][1] < viewport_height - 80
                 for el in els
             ),
             "scrolled Distribution heading",

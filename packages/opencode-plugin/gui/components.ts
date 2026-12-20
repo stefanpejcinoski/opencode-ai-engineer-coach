@@ -27,7 +27,7 @@ export function statCard(
 }
 
 export function pageHeader(title: string, subtitle?: string, actions?: UiNode[]): UiNode {
-  return ui.row({ gap: 12, align: "center", wrap: true, grow: 1 }, [
+  return ui.row({ gap: 12, align: "center", wrap: true }, [
     ui.col({ gap: 2, grow: 1, shrink: true }, [
       ui.text(title, { size: 20, weight: "semibold", color: "text-strong" }),
       subtitle ? ui.text(subtitle, { size: 12, color: "text-weak" }) : null,
@@ -41,7 +41,7 @@ export function section(
   children: (UiNode | string | number | null | undefined | false)[],
   opts?: { actions?: UiNode[]; help?: string },
 ): UiNode {
-  return ui.col({ gap: 8, grow: 1 }, [
+  return ui.col({ gap: 8 }, [
     ui.row({ gap: 8, align: "center", wrap: true }, [
       ui.text(title, { size: 14, weight: "semibold", color: "text-strong", help: opts?.help }),
       ui.spacer({ grow: 1 }),
