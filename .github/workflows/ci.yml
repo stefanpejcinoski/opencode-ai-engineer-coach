@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Unit and mock GUI tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/opencode-plugin
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: packages/opencode-plugin/package-lock.json
+
+      - name: Validate QA script syntax
+        working-directory: .
+        run: python3 -m py_compile scripts/qa/coach_clickthrough.py
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run unit and mock-data GUI e2e tests
+        run: npm test
+
+  e2e-desktop:
+    name: Desktop click-through e2e (if available)
+    needs: unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Detect OpenCode Desktop and service availability
+        id: detect
+        run: |
+          APP="${OPENCODE_DESKTOP:-$(command -v opencode-desktop || command -v opencode || true)}"
+          CLI="$(command -v opencode-cli || true)"
+          if [ -n "$APP" ] && [ -x "$APP" ] \
+            && [ -n "$CLI" ] && [ -x "$CLI" ] \
+            && [ -f "$HOME/.local/state/opencode/service.json" ] \
+            && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Desktop e2e skipped"
+              echo "This runner has no OpenCode Desktop binary, running local OpenCode service, or display server. Unit and mock-data GUI e2e tests still ran in the previous job."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Run Desktop click-through
+        if: steps.detect.outputs.available == 'true'
+        run: python3 scripts/qa/coach_clickthrough.py --out /tmp/opencode/coach-qa
+
+      - name: Upload Desktop e2e artifacts
+        if: always() && steps.detect.outputs.available == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coach-desktop-e2e
+          path: /tmp/opencode/coach-qa
+          if-no-files-found: ignore

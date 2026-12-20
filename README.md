@@ -1,5 +1,7 @@
 # AI Engineer Coach for OpenCode Desktop
 
+[![CI](https://github.com/stefanpejcinoski/opencode-ai-engineer-coach/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/stefanpejcinoski/opencode-ai-engineer-coach/actions/workflows/ci.yml)
+
 Local-first AI coding analytics, coaching, and an editable rule engine for [OpenCode Desktop](https://opencode.ai). It reads your local OpenCode session data and renders reports, practice scores, findings, rules, and recommendations with OpenCode's native plugin UI — read-only, zero telemetry, all analysis local.
 
 > [!NOTE]
