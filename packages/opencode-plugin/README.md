@@ -5,6 +5,26 @@ Local-first AI coding analytics, coaching, and an editable rule engine for [Open
 > [!NOTE]
 > Unofficial community project adapted from [microsoft/AI-Engineering-Coach](https://github.com/microsoft/AI-Engineering-Coach) (MIT). Not affiliated with or endorsed by Microsoft.
 
+## Screenshots
+
+Screenshots use temporary seeded demo data, not real session data.
+
+| Dashboard | Output — Token Usage |
+| --- | --- |
+| ![Dashboard](../../docs/screenshots/dashboard.png) | ![Output — Token Usage](../../docs/screenshots/output-token-usage.png) |
+
+| Output — Burndown | Patterns |
+| --- | --- |
+| ![Output — Burndown](../../docs/screenshots/output-burndown.png) | ![Patterns](../../docs/screenshots/patterns.png) |
+
+| Skill Finder | Rules and trust |
+| --- | --- |
+| ![Skill Finder](../../docs/screenshots/skill-finder.png) | ![Rules and trust](../../docs/screenshots/rules.png) |
+
+### Agentic SDLC
+
+![Agentic SDLC](../../docs/screenshots/agentic-sdlc.png)
+
 ## Features
 
 - **Native OpenCode Desktop UI** (`gui/plugin.toml`, contract `1.22`): session side-panel tab, detached dashboard window, `Coach` titlebar item, command palette entries, and `/coach`.
