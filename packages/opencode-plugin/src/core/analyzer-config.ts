@@ -55,11 +55,24 @@ export class ConfigAnalyzer extends AnalyzerBase {
     return { workspaces: deduped, overallScore, agenticReadiness, contextProvisionByHarness, suggestions: [], contextAntiPatterns };
   }
 
+  getReviewableWorkspaceIds(): string[] {
+    return Array.from(this.workspaces.keys());
+  }
+
   private getTargetWorkspaceIds(f?: DateFilter): string[] {
     if (!f?.workspaceId) return Array.from(this.workspaces.keys());
     return Array.from(this.workspaces.values())
       .filter(ws => ws.id === f.workspaceId || ws.name === f.workspaceId)
       .map(ws => ws.id);
+  }
+
+  private workspaceKeyForSession(s: Session): string {
+    for (const [id, ws] of this.workspaces) {
+      if (id === s.workspaceId) return id;
+      if (ws.path && s.workspaceRootPath && path.resolve(ws.path) === path.resolve(s.workspaceRootPath)) return id;
+      if (!ws.path && ws.name === s.workspaceName) return id;
+    }
+    return s.workspaceId;
   }
 
   private buildWorkspaceHealth(
@@ -216,7 +229,7 @@ export class ConfigAnalyzer extends AnalyzerBase {
     const map = new Map<string, { sessionCount: number; requestCount: number; lastTimestamp: number | null; lastDate: string | null; harness: string }>();
 
     for (const s of this.sessions) {
-      const wsId = s.workspaceId;
+      const wsId = this.workspaceKeyForSession(s);
       let entry = map.get(wsId);
       if (!entry) {
         entry = { sessionCount: 0, requestCount: 0, lastTimestamp: null, lastDate: null, harness: s.harness };
@@ -572,7 +585,7 @@ export class ConfigAnalyzer extends AnalyzerBase {
         return { path: cf.relativePath, content, lines: cf.lines };
       });
 
-      const sessions = this.sessions.filter(s => s.workspaceId === wsId);
+      const sessions = this.sessions.filter(s => this.workspaceKeyForSession(s) === wsId);
       const harness = sessions.length > 0 ? sessions[0].harness : 'unknown';
 
       payloads.push({

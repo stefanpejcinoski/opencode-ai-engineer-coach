@@ -11,7 +11,7 @@ import {
   validateSessionsParams,
 } from "./coach-service";
 import { CoachRpc } from "./rpc";
-import { detectLlmAvailability } from "./llm";
+import { detectLlmAvailability, generateCoachText } from "./llm";
 import { registerCoachAgent, registerCoachCommands, registerCoachTools } from "./tooling";
 
 function asRecord(input: unknown): Record<string, unknown> {
@@ -31,7 +31,11 @@ export default Plugin.define({
   id: "ai-engineer-coach",
   async setup(ctx) {
     const service = new CoachService();
-    service.setLlmAvailable(await detectLlmAvailability(ctx));
+    const llmAvailable = await detectLlmAvailability(ctx);
+    service.setLlmAvailable(llmAvailable);
+    if (llmAvailable) {
+      service.setLlmGenerator((prompt) => generateCoachText(ctx, prompt));
+    }
 
     for (const register of [
       () => registerCoachTools(ctx, service),
@@ -116,6 +120,7 @@ export default Plugin.define({
         service.getLevelUpData(validateDateFilter(input)),
       getSummaryExport: async (input: unknown) =>
         service.getSummaryExport(validateDateFilter(input)),
+      exportShareCard: async (input: unknown) => service.exportShareCard(validateDateFilter(input)),
       compileNlRule: async (input: unknown) => {
         const rec = asRecord(input);
         const prompt = typeof rec.prompt === "string" ? rec.prompt : "";
@@ -125,6 +130,39 @@ export default Plugin.define({
           scope: optionalStringField(rec, "scope"),
         });
       },
+      generateLearningQuiz: async (input: unknown) =>
+        service.generateLearningQuiz(input),
+      generateLearningResources: async (input: unknown) =>
+        service.generateLearningResources(input),
+      explainRule: async (input: unknown) => {
+        const rec = asRecord(input);
+        const ruleId = typeof rec.ruleId === "string" ? rec.ruleId : "";
+        return service.explainRule(ruleId, validateDateFilter(input));
+      },
+      reviewContextFiles: async (input: unknown) => service.reviewContextFiles(input),
+      discoverCatalog: async (input: unknown) => service.discoverCatalog(input),
+      installCatalogItem: async (input: unknown) => service.installCatalogItem(input),
+      getRuleTrust: async () => service.getRuleTrust(),
+      approveRuleFile: async (input: unknown) => {
+        const filePath = asRecord(input).filePath;
+        return service.approveRuleFile(typeof filePath === "string" ? filePath : "");
+      },
+      rejectRuleFile: async (input: unknown) => {
+        const filePath = asRecord(input).filePath;
+        return service.rejectRuleFile(typeof filePath === "string" ? filePath : "");
+      },
+      updateRuleThreshold: async (input: unknown) => {
+        const rec = asRecord(input);
+        const ruleId = typeof rec.ruleId === "string" ? rec.ruleId : "";
+        const key = typeof rec.key === "string" ? rec.key : "";
+        const value = typeof rec.value === "number" ? rec.value : NaN;
+        return service.updateRuleThreshold(ruleId, key, value);
+      },
+      getRuleCoverage: async (input: unknown) =>
+        service.getRuleCoverage(validateDateFilter(input)),
+      getSdlcToolAnalysis: async (input: unknown) =>
+        service.getSdlcToolAnalysis(validateDateFilter(input)),
+      getSdlcRepoScan: async () => service.getSdlcRepoScan(),
       getCapabilities: async () => service.getCapabilities(),
     };
 

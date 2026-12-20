@@ -10,14 +10,20 @@ and renders the reports in OpenCode's native plugin UI. Read-only, zero telemetr
 
 ## Highlights
 
-- **45 readiness rules** with editable markdown + DSL rule files, live testing, and a rule playground
+- **45 readiness rules** with editable markdown + DSL rule files, live testing, NL drafting/explain,
+  threshold sliders, per-workspace coverage heatmap, and personal/project rule trust approvals
 - **13 native dashboard pages** across Observe, Measure, Improve, and Level Up
+- **AI features on demand** — Learning quizzes/resources, Skill Finder community catalog
+  discover/install, rule drafting/explain, and Context Health instruction reviews with your
+  configured model
+- **Exports** — Markdown/JSON summary, copyable summary text, and a downloadable PNG share card
 - **12 `coach_*` tools**, a `coach` agent, and `/coach-summary|improve|flow` slash commands
 - **Single TypeScript plugin package** — backend, analytics core, and native frontend; no sidecar or
   native binary
 - **OpenCode data support** — current V2 SQLite schema (`session_v2` / `session_message` /
   `session_part`), older SQLite schema, and legacy JSON storage
-- **Local and private** — read-only session access, no telemetry, no background network calls
+- **Local and private** — read-only session access, no telemetry, no background network calls;
+  network/LLM requests happen only after an explicit button or action
 
 ## Features
 
@@ -25,8 +31,8 @@ and renders the reports in OpenCode's native plugin UI. Read-only, zero telemetr
 |---|---|
 | **Observe** | Dashboard (practice scores, trends, activity, breakdowns, suggestions), Timeline (autonomy, waits, session families), Coding Moments |
 | **Measure** | Output (AI vs user code volume by language/workspace/model), Patterns (work-hours heatmap, calendar, project overview), Curiosity (inquiry balance, investigation sources, languages, sequences) |
-| **Improve** | Anti-Patterns (practice scores, findings, suggestions, examples), Rules (browse, view/edit source, live test, save, NL draft), Rule Playground, Data Explorer, Skill Finder opportunities, Context Health (Context Quality, Context Management, Prompt Cache, Token Types) |
-| **Level Up** | Learning (local focus tips), Achievements, Agentic SDLC, Share (summary copy) |
+| **Improve** | Anti-Patterns (practice scores, findings, suggestions, examples), Rules (browse, view/edit source, live test, save, NL draft, explain, threshold sliders, local rule trust approvals, coverage heatmap), Rule Playground, Data Explorer, Skill Finder (workflow clusters + on-demand community catalog discover/install), Context Health (Context Quality + AI instruction review, Context Management + workspace session drilldowns, Prompt Cache, Token Types) |
+| **Level Up** | Learning (local focus tips + on-demand quiz/resources), Achievements, Agentic SDLC (MCP server usage + repository scan), Share (summary copy + PNG card download) |
 
 Global filters: workspace and date range (7d / 30d / 90d / All). Sync re-reads local
 OpenCode data on demand.
@@ -96,7 +102,7 @@ side panel; without one it opens the detached dashboard window.
 ```bash
 cd packages/opencode-plugin
 npm install
-npm test        # 11 test files, 78 tests
+npm test        # 12 test files, 83 tests
 npm run typecheck  # Node server + native GUI projects
 ```
 
@@ -124,6 +130,9 @@ packages/opencode-plugin/
 │   ├── rpc.ts            # Typed RPC contract (ai-engineer-coach)
 │   ├── tooling.ts        # coach_* tools, agent, slash commands
 │   ├── llm.ts            # Explicit LLM helper + capability detection
+│   ├── extensions.ts     # Quiz/resources/catalog/review/SDLC helpers
+│   ├── share-card.ts     # Pure-TS PNG share card encoder
+│   ├── trust-store.ts    # File-backed rule trust store
 │   ├── core/             # Vendored Coach analytics/rules/DSL + V2 OpenCode parser
 │   └── mcp/formatters.ts # LLM-friendly tool formatters
 ├── gui/                  # Native OpenCode Desktop GUI (13 pages)
@@ -143,23 +152,36 @@ One TypeScript package exposes three OpenCode plugin parts:
 - `./gui-experimental` (`gui/plugin.toml`) — native OpenCode Desktop window half with panels,
   windows, titlebar item, commands, filters, and all 13 dashboard pages.
 
-All data stays local. Session files are opened read-only. Rule saves write only to
-`~/.ai-engineer-coach/rules/` after validation.
+All analysis data stays local. Session files are opened read-only. Network calls happen only on
+explicit user actions:
+
+- LLM flows use OpenCode's configured model (`ctx.experimental.generate.text`) when available, with
+  local/heuristic fallbacks for quiz/resources/rule explain where applicable. Nothing is sent until
+  a generate/review/explain button is pressed.
+- Skill Finder's **Find matching catalog items** fetches the public awesome-copilot catalog; **Install**
+  downloads the selected file from raw GitHub and writes it under `~/.config/opencode/` (skills,
+  agents, or instructions) with path validation.
+- Rule saves write only to `~/.ai-engineer-coach/rules/` after parse validation. New personal and
+  project rule files load only after explicit **Approve** in the Rules trust panel; approvals are
+  stored in `~/.ai-engineer-coach/rule-trust.json`.
+- Share PNG export writes `ai-engineer-coach-share-YYYY-MM-DD.png` to `~/Downloads` (or the
+  configured download directory).
+- SDLC repository scan is read-only (git metadata + project markers in workspace roots).
 
 ## Known limitations
 
-- AI generation flows for Learning quizzes/resources, Skill Finder community catalog matching/install,
-  LLM rule drafting/explain, and Context Health instruction review are not wired yet; the plugin
-  detects model availability and uses local/heuristic paths where available.
-- Share page copies the text summary; PNG card export/download is not implemented.
-- Personal/project rule layers load in the analytics core but the OpenCode host approval/trust flow
-  is not wired yet (built-in rules are always loaded).
-- Rule coverage heatmap, threshold sliders, Context Health session drilldowns, and SDLC MCP/repo
-  scans are not implemented.
+- Generated GUI/plugin code changes require reloading the plugin in **Settings → Extensions →
+  Plugins** (or restarting OpenCode Desktop); running server code may keep the previously loaded
+  module until the server restarts.
+- AI generation, catalog install/download, and PNG export require the corresponding configured model
+  or network access; without them the UI reports an error and does not retry in the background.
 - Automated GUI click-through covers the detached dashboard window, all pages/tabs, rule test,
-  playground/explorer field hiding, Sync, and harness-free UI. The side-panel session path,
-  workspace/range filter interaction, rule save, approval dialog, and live chat tools remain on the
-  manual checklist in `docs/qa/interactive-click-through.md`.
+  rule explain, threshold/trust/coverage UI rendering, playground/explorer field hiding, catalog
+  discovery, Context Health review + session drilldown, Learning quiz/resources, SDLC sections,
+  Share PNG export, Sync, and harness/Copilot-free UI. The side-panel session path,
+  workspace/range filter interaction, rule save, rule approval/rejection clicks, catalog install,
+  plugin approval dialog, and live chat tools remain on the manual checklist in
+  `docs/qa/interactive-click-through.md`.
 
 ## Privacy, license, and attribution
 

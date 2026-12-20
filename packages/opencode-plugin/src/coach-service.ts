@@ -1,17 +1,56 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import * as os from "node:os";
 import { Analyzer } from "./core/analyzer";
-import type { DateFilter, Session } from "./core/types";
+import type { DateFilter, Session, Workspace } from "./core/types";
 import type { CuriosityFilter } from "./core/types/curiosity-types";
 import { findOpenCodeDirs, parseOpenCodeSessions } from "./core/parser-opencode";
-import { getPersonalRulesDir, loadAllMetricLayers, loadAllRuleLayers } from "./core/rule-loader";
 import {
+  getPersonalRulesDir,
+  getRuleLayerInfo,
+  loadPersonalRules,
+  registerAllBuiltinMetrics,
+  registerAllBuiltinRules,
+} from "./core/rule-loader";
+import {
+  clearLayerRules,
   createRuleFromMarkdown,
   evaluateRule,
   getAllRules,
   getRule,
   getRuleSource as getRuleSourceEngine,
+  registerProjectRuleSource,
+  updateRuleThresholds,
 } from "./core/rule-engine";
+import {
+  addPending,
+  approve,
+  clearPending,
+  createTrustGate,
+  getPending,
+  hashContent,
+  removePending,
+  type TrustMemento,
+} from "./core/rule-trust";
+import { patchThresholds } from "./core/rule-thresholds";
+import { createFileTrustStore } from "./trust-store";
+import { buildShareCardPng } from "./share-card";
+import {
+  buildContextReviewPrompt,
+  buildRuleCompilePrompt,
+  buildRuleExplainPrompt,
+  discoverCatalog as discoverCatalogItems,
+  generateQuiz,
+  generateResources,
+  installCatalogItem as installCatalogItemFile,
+  localRuleExplanation,
+  normalizeContextReviews,
+  parseJsonLoose,
+  scanWorkspaceRepo,
+  summarizeMcpServers,
+  type LearningContext,
+  type LlmGenerator,
+} from "./extensions";
 import { parseRule } from "./core/rule-parser";
 import { ruleSummary } from "./core/rule-summary";
 import {
@@ -38,13 +77,9 @@ import {
   renderSummaryMarkdown,
 } from "./core/summary-export";
 
-let layersLoaded = false;
-
-function ensureLayersLoaded(): void {
-  if (layersLoaded) return;
-  layersLoaded = true;
-  loadAllRuleLayers();
-  loadAllMetricLayers();
+function ensureBuiltinLayersLoaded(): void {
+  registerAllBuiltinRules();
+  registerAllBuiltinMetrics();
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -213,14 +248,78 @@ function isProjectRulePath(resolved: string): boolean {
 
 export class CoachService {
   private readonly configuredSources?: string[];
+  private readonly configuredWorkspaceRoots: string[];
+  private readonly downloadDir?: string;
+  private readonly trustStore: TrustMemento;
   private analyzer: Analyzer;
+  private sessions: Session[] = [];
   private synced = false;
   private llmAvailable = false;
+  private llmGenerator?: LlmGenerator;
 
-  constructor(options: { sources?: string[] } = {}) {
-    ensureLayersLoaded();
+  constructor(
+    options: {
+      sources?: string[];
+      workspaceRoots?: string[];
+      downloadDir?: string;
+      trustFile?: string;
+    } = {},
+  ) {
+    ensureBuiltinLayersLoaded();
     this.configuredSources = options.sources;
+    this.configuredWorkspaceRoots = options.workspaceRoots ?? [];
+    this.downloadDir = options.downloadDir;
+    this.trustStore = createFileTrustStore(options.trustFile);
     this.analyzer = new Analyzer([]);
+  }
+
+  private workspaceRoots(): string[] {
+    const roots = new Set(this.configuredWorkspaceRoots.map((root) => path.resolve(root)));
+    for (const session of this.sessions) {
+      if (session.workspaceRootPath) roots.add(path.resolve(session.workspaceRootPath));
+    }
+    return [...roots].filter((root) => {
+      try {
+        return fs.existsSync(root) && fs.statSync(root).isDirectory();
+      } catch {
+        return false;
+      }
+    });
+  }
+
+  private reloadLocalRules(): void {
+    clearPending();
+    const gate = createTrustGate(this.trustStore);
+    loadPersonalRules(gate);
+    clearLayerRules("project");
+    for (const root of this.workspaceRoots()) {
+      const dir = path.join(root, ".ai-engineer-coach", "rules");
+      let files: string[];
+      try {
+        files = fs.readdirSync(dir).filter((file) => file.endsWith(".md"));
+      } catch {
+        continue;
+      }
+      for (const file of files) {
+        const filePath = path.join(dir, file);
+        try {
+          const source = fs.readFileSync(filePath, "utf-8");
+          if (!gate.isAllowed(filePath, source)) {
+            gate.onBlocked({
+              filePath,
+              layer: "project",
+              kind: "rule",
+              hash: hashContent(source),
+              content: source,
+            });
+            continue;
+          }
+          registerProjectRuleSource(file.replace(/\.md$/, ""), source, filePath);
+        } catch {
+          // skip unreadable rule files
+        }
+      }
+    }
   }
 
   getAnalyzer(): Analyzer | null {
@@ -229,6 +328,10 @@ export class CoachService {
 
   setLlmAvailable(available: boolean): void {
     this.llmAvailable = available;
+  }
+
+  setLlmGenerator(generator: LlmGenerator | undefined): void {
+    this.llmGenerator = generator;
   }
 
   sync(): { sessions: number } {
@@ -241,8 +344,28 @@ export class CoachService {
         console.error(`Coach failed to parse OpenCode source ${source}:`, error);
       }
     }
-    this.analyzer = new Analyzer(sessions);
+    this.sessions = sessions;
+    const workspaces = new Map<string, Workspace>();
+    for (const session of sessions) {
+      const key = session.workspaceRootPath
+        ? path.resolve(session.workspaceRootPath)
+        : session.workspaceName || session.workspaceId;
+      const prefix = session.workspaceId.startsWith("claude-")
+        ? "claude"
+        : session.workspaceId.startsWith("codex-")
+          ? "codex"
+          : "opencode";
+      const id = `${prefix}-${key}`;
+      if (workspaces.has(id)) continue;
+      workspaces.set(id, {
+        id,
+        name: session.workspaceName,
+        path: session.workspaceRootPath ?? "",
+      });
+    }
+    this.analyzer = new Analyzer(sessions, undefined, workspaces);
     this.synced = true;
+    this.reloadLocalRules();
     return { sessions: sessions.length };
   }
 
@@ -465,6 +588,13 @@ export class CoachService {
     }
 
     // Deliberately not auto-approved for future loads; trust stays an explicit review.
+    addPending({
+      filePath: resolved,
+      layer: isPathUnder(resolved, personalDir) ? "personal" : "project",
+      kind: "rule",
+      hash: hashContent(markdown),
+      content: markdown,
+    });
     const rule = createRuleFromMarkdown(markdown);
     if (rule) rule.sourceFilePath = resolved;
     return rule
@@ -746,6 +876,328 @@ export class CoachService {
     };
   }
 
+  getRuleTrust() {
+    return {
+      pending: getPending().map((entry) => ({
+        filePath: entry.filePath,
+        layer: entry.layer,
+        kind: entry.kind,
+        hash: entry.hash,
+        preview: entry.content.slice(0, 400),
+      })),
+      layers: getRuleLayerInfo(this.workspaceRoots()[0]),
+    };
+  }
+
+  async approveRuleFile(filePath: string): Promise<{ ok: boolean; error?: string }> {
+    const entry = getPending().find((item) => item.filePath === filePath);
+    if (!entry) return { ok: false, error: "No pending rule file with that path" };
+    await approve(this.trustStore, entry.filePath, entry.content);
+    removePending(entry.filePath);
+    this.reloadLocalRules();
+    return { ok: true };
+  }
+
+  rejectRuleFile(filePath: string): { ok: boolean; error?: string } {
+    const entry = getPending().find((item) => item.filePath === filePath);
+    if (!entry) return { ok: false, error: "No pending rule file with that path" };
+    removePending(entry.filePath);
+    return { ok: true };
+  }
+
+  async updateRuleThreshold(
+    ruleId: string,
+    key: string,
+    value: number,
+  ): Promise<{ ok: boolean; thresholds?: Record<string, number>; source?: string; error?: string }> {
+    if (!isString(ruleId) || !ruleId || !isString(key) || !key || !isNumber(value)) {
+      return { ok: false, error: "Invalid threshold update" };
+    }
+    const existing = getRule(ruleId);
+    if (!existing) return { ok: false, error: `Unknown rule: ${ruleId}` };
+    const source = getRuleSourceEngine(ruleId) ?? existing.rawSource ?? "";
+    if (!source) return { ok: false, error: "No rule source available" };
+    const patch = patchThresholds(source, { [key]: value });
+    if (!patch.ok) return { ok: false, error: `${patch.key}: ${patch.reason}` };
+    const parsed = parseRule(patch.source);
+    if (!parsed) return { ok: false, error: "Patched rule did not parse" };
+    const personalDir = path.resolve(getPersonalRulesDir());
+    const existingPath = existing.sourceFilePath;
+    const target =
+      existingPath && (existing.source === "personal" || existing.source === "project")
+        ? path.resolve(existingPath)
+        : path.resolve(personalDir, `${parsed.id}.md`);
+    if (!isPathUnder(target, personalDir) && !isProjectRulePath(target)) {
+      return { ok: false, error: "Refusing to write outside rules directories" };
+    }
+    try {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, patch.source, "utf-8");
+    } catch (error) {
+      return { ok: false, error: `Failed to write ${target}: ${String(error)}` };
+    }
+    await approve(this.trustStore, target, patch.source);
+    this.reloadLocalRules();
+    updateRuleThresholds(ruleId, { [key]: value });
+    return { ok: true, thresholds: getRule(ruleId)?.thresholds ?? parsed.thresholds, source: patch.source };
+  }
+
+  getRuleCoverage(filter?: DateFilter) {
+    const f = validateDateFilter(filter);
+    const analyzer = this.analyzer;
+    const workspaces = analyzer.getWorkspaces().map((workspace) => ({ id: workspace.id, name: workspace.name }));
+    const rules = getAllRules();
+    const matrix: Record<string, Record<string, number>> = {};
+    for (const rule of rules) {
+      const row: Record<string, number> = {};
+      const source = getRuleSourceEngine(rule.id);
+      const parsed = source ? parseRule(source) : rule;
+      if (!parsed) {
+        matrix[rule.id] = row;
+        continue;
+      }
+      for (const workspace of workspaces) {
+        const wf: DateFilter = { ...(f ?? {}), workspaceId: workspace.id };
+        try {
+          const reqs = analyzer.filterRequests(wf);
+          const sessions = analyzer.filterSessions(wf);
+          const resolved = resolveInheritance(parsed);
+          const pipeline = parsePipeline(resolved);
+          const emission = executePipeline(pipeline, resolved, {
+            reqs: toRuleRequestRows(reqs, analyzer.getRequestSessionMap()),
+            sessions,
+            skipIdeDetectors: false,
+          });
+          const triggered = checkPipelineTrigger(pipeline, emission, resolved);
+          row[workspace.name] = triggered ? emission.count : 0;
+        } catch {
+          row[workspace.name] = 0;
+        }
+      }
+      matrix[rule.id] = row;
+    }
+    return {
+      rules: rules.map((rule) => ({ id: rule.id, name: rule.name, group: rule.group })),
+      workspaces: workspaces.map((workspace) => workspace.name),
+      matrix,
+    };
+  }
+
+  private learningContext(filter?: DateFilter): LearningContext {
+    const f = validateDateFilter(filter);
+    const stats = this.analyzer.getStats(f);
+    const cp = this.analyzer.getCodeProduction(f);
+    const ap = this.analyzer.getAntiPatterns(f);
+    const languageEntries = cp.byLanguage.labels.map((label, index) => ({
+      label,
+      total: (cp.byLanguage.aiLoc[index] ?? 0) + (cp.byLanguage.userLoc[index] ?? 0),
+    }));
+    const languages = languageEntries
+      .filter((entry) => entry.label && entry.label !== "unknown" && entry.label !== "text")
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 8)
+      .map((entry) => entry.label);
+    const workspaces = [...new Set(this.sessions.map((session) => session.workspaceName).filter(Boolean))].slice(0, 8);
+    return {
+      languages,
+      workspaces,
+      stats: {
+        sessions: stats.totalSessions,
+        requests: stats.totalRequests,
+        aiLoc: cp.summary.totalAiLoc,
+      },
+      topFindings: ap.patterns.slice(0, 6).map((pattern) => `${pattern.name}: ${pattern.suggestion}`),
+    };
+  }
+
+  async generateLearningQuiz(params?: unknown) {
+    const rec = isRecord(params) ? params : {};
+    const filterSource = isRecord(rec.filter) ? rec.filter : rec;
+    const filter = validateDateFilter(filterSource);
+    const topics = Array.isArray(rec.topics) ? rec.topics.filter(isString) : [];
+    return generateQuiz(this.llmGenerator, this.learningContext(filter), {
+      difficulty: isString(rec.difficulty) ? rec.difficulty : undefined,
+      topics,
+    });
+  }
+
+  async generateLearningResources(params?: unknown) {
+    const rec = isRecord(params) ? params : {};
+    const filterSource = isRecord(rec.filter) ? rec.filter : rec;
+    return generateResources(this.llmGenerator, this.learningContext(validateDateFilter(filterSource)));
+  }
+
+  async explainRule(ruleId: string, filter?: DateFilter) {
+    const rule = isString(ruleId) && ruleId ? getRule(ruleId) : undefined;
+    if (!rule) return { ok: false, explanation: "", usedLlm: false, error: "Rule not found" };
+    const source = getRuleSourceEngine(rule.id) ?? "";
+    const tested = source ? this.testRule(source, filter) : undefined;
+    const description = tested?.description || ruleSummary(rule);
+    const suggestion = tested?.suggestion || "";
+    const examples = tested?.examples ?? [];
+    const input = { ruleId: rule.id, name: rule.name, description, suggestion, examples };
+    if (this.llmGenerator) {
+      try {
+        const explanation = (await this.llmGenerator(buildRuleExplainPrompt(input))).trim();
+        if (explanation) return { ok: true, explanation, usedLlm: true };
+      } catch {
+        // fall back to local explanation
+      }
+    }
+    return {
+      ok: true,
+      explanation: localRuleExplanation(input) || `Rule: ${rule.name}`,
+      usedLlm: false,
+    };
+  }
+
+  async reviewContextFiles(params?: unknown) {
+    const rec = isRecord(params) ? params : {};
+    const count = isNumber(rec.count) ? Math.min(Math.max(1, Math.floor(rec.count)), 20) : 5;
+    const filterSource = isRecord(rec.filter) ? rec.filter : rec;
+    const filter = validateDateFilter(filterSource);
+    let workspaceIds = Array.isArray(rec.workspaceIds) ? rec.workspaceIds.filter(isString).slice(0, count) : [];
+    if (workspaceIds.length === 0) {
+      workspaceIds = this.analyzer
+        .getConfigHealth(filter)
+        .workspaces.map((workspace) => workspace.workspaceId)
+        .filter(Boolean)
+        .slice(0, count);
+    }
+    if (workspaceIds.length === 0) {
+      workspaceIds = this.analyzer.getReviewableWorkspaceIds().slice(0, count);
+    }
+    if (workspaceIds.length === 0) return { error: "No workspaces available for review" };
+    const payloads = this.analyzer.getContextReviewPayload(workspaceIds);
+    if (payloads.length === 0) return { error: "Could not resolve workspace roots" };
+    if (!this.llmGenerator) return { error: "LLM generation is unavailable" };
+    try {
+      const raw = await this.llmGenerator(buildContextReviewPrompt(payloads));
+      const reviews = normalizeContextReviews(parseJsonLoose(raw), payloads);
+      if (reviews.length === 0) return { error: "Model returned no valid context reviews", reviews: [] };
+      return { reviews };
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error), reviews: [] };
+    }
+  }
+
+  async discoverCatalog(params?: unknown) {
+    const rec = isRecord(params) ? params : {};
+    const filterSource = isRecord(rec.filter) ? rec.filter : rec;
+    const filter = validateDateFilter(filterSource);
+    const clusters = Array.isArray(rec.clusters)
+      ? rec.clusters.filter(isRecord).map((cluster) => ({
+          label: isString(cluster.label) ? cluster.label : undefined,
+          canonicalPrompt: isString(cluster.canonicalPrompt) ? cluster.canonicalPrompt : undefined,
+          examples: Array.isArray(cluster.examples) ? cluster.examples.filter(isString) : undefined,
+        }))
+      : this.analyzer.getWorkflowOptimization(filter).clusters.slice(0, 30).map((cluster) => ({
+          label: cluster.label,
+          canonicalPrompt: cluster.canonicalPrompt,
+          examples: cluster.examples,
+        }));
+    return discoverCatalogItems({
+      query: isString(rec.query) ? rec.query : undefined,
+      clusters,
+      limit: isNumber(rec.limit) ? rec.limit : 20,
+    });
+  }
+
+  async installCatalogItem(params?: unknown) {
+    const rec = isRecord(params) ? params : {};
+    return installCatalogItemFile({
+      path: isString(rec.path) ? rec.path : undefined,
+      kind: isString(rec.kind) ? rec.kind : undefined,
+      title: isString(rec.title) ? rec.title : undefined,
+    });
+  }
+
+  getSdlcToolAnalysis(filter?: DateFilter) {
+    const f = validateDateFilter(filter);
+    const counts = new Map<string, number>();
+    for (const request of this.analyzer.filterRequests(f)) {
+      for (const tool of request.toolsUsed) {
+        if (!tool.startsWith("mcp_")) continue;
+        const rest = tool.slice(4);
+        const idx = rest.indexOf("_");
+        const serverId = idx > 0 ? rest.slice(0, idx) : rest;
+        counts.set(serverId, (counts.get(serverId) ?? 0) + 1);
+      }
+    }
+    return { mcpServers: summarizeMcpServers(counts) };
+  }
+
+  getSdlcRepoScan() {
+    const byRoot = new Map<string, { workspaceId: string; workspaceName: string; rootPath: string }>();
+    for (const session of this.sessions) {
+      const root = session.workspaceRootPath;
+      if (!root || byRoot.has(root)) continue;
+      try {
+        if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) continue;
+      } catch {
+        continue;
+      }
+      byRoot.set(root, {
+        workspaceId: session.workspaceId,
+        workspaceName: session.workspaceName,
+        rootPath: root,
+      });
+    }
+    for (const root of this.configuredWorkspaceRoots) {
+      const resolved = path.resolve(root);
+      if (byRoot.has(resolved)) continue;
+      try {
+        if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) continue;
+      } catch {
+        continue;
+      }
+      byRoot.set(resolved, {
+        workspaceId: resolved,
+        workspaceName: path.basename(resolved),
+        rootPath: resolved,
+      });
+    }
+    return { repos: [...byRoot.values()].map(scanWorkspaceRepo) };
+  }
+
+  exportShareCard(filter?: DateFilter) {
+    const f = validateDateFilter(filter);
+    const stats = this.analyzer.getStats(f);
+    const cp = this.analyzer.getCodeProduction(f);
+    const wlb = this.analyzer.getWorkLifeBalance(f);
+    const flow = this.analyzer.getFlowState(f);
+    const daily = this.analyzer.getDailyActivity(f);
+    const languageEntries = cp.byLanguage.labels.map((label, index) => ({
+      label,
+      total: (cp.byLanguage.aiLoc[index] ?? 0) + (cp.byLanguage.userLoc[index] ?? 0),
+    }));
+    const topLanguages = languageEntries
+      .filter((entry) => entry.label && entry.label !== "unknown" && entry.label !== "text")
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 5)
+      .map((entry) => entry.label);
+    const png = buildShareCardPng({
+      aiLoc: cp.summary.totalAiLoc,
+      sessions: stats.totalSessions,
+      requests: stats.totalRequests,
+      maxStreak: wlb?.maxStreak ?? 0,
+      flowScore: flow.overallFlowScore ?? 0,
+      activeDays: daily.values.filter((value) => value > 0).length,
+      topLanguages,
+    });
+    const home = process.env.HOME || process.env.USERPROFILE || os.homedir();
+    const dir = this.downloadDir ?? path.join(home, "Downloads");
+    const filename = `ai-engineer-coach-share-${new Date().toISOString().slice(0, 10)}.png`;
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      const target = path.join(dir, filename);
+      fs.writeFileSync(target, png);
+      return { ok: true, path: target, filename, bytes: png.length };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
   async compileNlRule(
     prompt: string,
     options?: { group?: string; severity?: string; scope?: string },
@@ -758,6 +1210,19 @@ export class CoachService {
   }> {
     if (!isString(prompt) || !prompt.trim()) {
       return { markdown: "", valid: false, usedLlm: false, notes: [], error: "Empty prompt" };
+    }
+    if (this.llmGenerator) {
+      try {
+        const raw = await this.llmGenerator(buildRuleCompilePrompt(prompt, options));
+        const fenced = raw.match(/```(?:markdown)?\s*\n([\s\S]*?)```/i);
+        const markdown = (fenced?.[1] ?? raw).trim();
+        const rule = markdown.includes("---") ? parseRule(markdown) : null;
+        if (rule) {
+          return { markdown, valid: true, usedLlm: true, notes: ["Generated by configured OpenCode model."] };
+        }
+      } catch {
+        // fall through to the heuristic compiler
+      }
     }
     const result = await compileNaturalLanguageRule(prompt, options);
     return {

@@ -948,7 +948,7 @@ describe("GUI populated pages", () => {
     findButton(tree, "Skill Finder").args[0].onPress();
     await drain(h);
     tree = panel.render(view, {});
-    expect(json(tree)).toContain("requires LLM features");
+    expect(json(tree)).toContain("Community catalog matching is available on demand");
     const skillCard = findNode(tree, (node) => node.type === "collapsible" && String(node.args?.[0]?.key).startsWith("skill-"));
     expect(skillCard).not.toBeNull();
     skillCard.args[0].onToggle({ open: true });
@@ -1025,6 +1025,6 @@ describe("GUI populated pages", () => {
     tree = panel.render(view, {});
     expect(json(tree)).toContain("Agentic Engineering Stats");
     expect(json(tree)).toContain("Copy summary");
-    expect(json(tree)).toContain("not yet implemented");
+    expect(json(tree)).toContain("Download PNG card");
   });
 });

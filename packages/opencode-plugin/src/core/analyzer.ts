@@ -199,6 +199,7 @@ export class Analyzer {
   getConfigHealth(f?: DateFilter): ConfigHealthData {
     return this.getCached('getConfigHealth', f, () => this.config.getConfigHealth(f));
   }
+  getReviewableWorkspaceIds(): string[] { return this.config.getReviewableWorkspaceIds(); }
   getContextReviewPayload(wsIds: string[]): ReturnType<ConfigAnalyzer['getContextReviewPayload']> { return this.config.getContextReviewPayload(wsIds); }
   getInsights(f?: DateFilter): InsightsData { return this.insights.getInsights(f); }
   getCuriosity(f?: CuriosityFilter): CuriosityData { return this.curiosity.getCuriosity(f); }

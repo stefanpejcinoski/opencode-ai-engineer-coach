@@ -16,22 +16,68 @@ export function renderSkillsPage(ctx: PageContext): UiNode {
       "Skill Finder",
       "Discover repeated, workflow-like prompts that could become reusable skills",
     ),
-    !ctx.llm
-      ? notice(
-          "Community skills catalog requires LLM features, which are off on this server. Analysis below runs locally on your filtered prompts; no network calls are made from this GUI.",
-          "warning",
-        )
-      : notice(
-          "Community catalog matching is not available in the desktop GUI — analysis runs locally and no network calls are made from this view.",
-          "info",
-        ),
+    notice(
+      "Community catalog matching is available on demand. Clicking Find matching items fetches the public community catalog; no network calls happen from this view otherwise.",
+      "info",
+    ),
     ui.row({ gap: 12, wrap: true, align: "stretch" }, [
       statCard("Workflow clusters", formatNum(clusters.length)),
       statCard("Total repetitions", formatNum(d.totalRepetitions)),
       statCard("Estimated time saved", `${Math.round(asFiniteNumber(d.estimatedTimeSavedMins))} min`),
-      statCard("Model-assisted catalog", ctx.llm ? "Not available in desktop GUI" : "Unavailable", {
-        minW: 180,
-      }),
+      statCard("Community catalog", ctx.llm ? "On demand" : "Available", { minW: 180 }),
+    ]),
+    section("Community Catalog", [
+      ui.row({ gap: 8, wrap: true, align: "center" }, [
+        ui.button({
+          key: "skills-discover-button",
+          text: "Find matching catalog items",
+          icon: "search",
+          variant: "primary",
+          disabled: ctx.ui.skills.catalogStatus === "loading",
+          loading: ctx.ui.skills.catalogStatus === "loading",
+          onPress: () => ctx.actions.discoverCatalog(),
+        }),
+        ctx.ui.skills.catalogMessage
+          ? ui.text(ctx.ui.skills.catalogMessage, { size: 11, color: "text-weak", wrap: true })
+          : null,
+      ]),
+      ctx.ui.skills.catalogError
+        ? ui.text(ctx.ui.skills.catalogError, { size: 12, color: "status-danger", wrap: true })
+        : null,
+      ctx.ui.skills.catalogItems.length === 0
+        ? ui.text(
+            ctx.ui.skills.catalogStatus === "done"
+              ? "No matching catalog items found for the current workflow patterns."
+              : "Search the community catalog for skills, agents, and instructions that match your repeated workflows.",
+            { size: 12, color: "text-weak", wrap: true },
+          )
+        : ui.col(
+            { gap: 8 },
+            ctx.ui.skills.catalogItems.map((item, index) =>
+              ui.frame(
+                { key: `catalog-${item.id ?? index}`, direction: "col", gap: 4, pad: 10, fill: "surface-1", border: "border-weak", radius: 8 },
+                [
+                  ui.row({ gap: 6, wrap: true, align: "center" }, [
+                    item.kind ? ui.badge({ text: item.kind, variant: "subtle" }) : null,
+                    ui.text(item.title || "Catalog item", { size: 12, weight: "semibold", color: "text-strong", wrap: true }),
+                    item.category ? ui.text(item.category, { size: 11, color: "text-weak" }) : null,
+                    ui.spacer({ grow: 1 }),
+                    ui.button({
+                      key: `catalog-install-${index}`,
+                      text: "Install",
+                      size: "small",
+                      variant: "outline",
+                      onPress: () => ctx.actions.installCatalogItem(item.path ?? "", item.kind, item.title),
+                    }),
+                  ]),
+                  item.description ? ui.text(item.description, { size: 11, color: "text-weak", wrap: true }) : null,
+                  item.matchReasons && item.matchReasons.length > 0
+                    ? ui.text(item.matchReasons.join(" · "), { size: 11, color: "text-weaker", wrap: true })
+                    : null,
+                ],
+              ),
+            ),
+          ),
     ]),
     topWorkspaces.length > 0
       ? section("Top Workspaces", [

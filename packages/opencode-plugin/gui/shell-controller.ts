@@ -113,8 +113,16 @@ export function createCoachController(options: CoachControllerOptions): CoachCon
       case "anti-patterns":
         return rpc<AntiPatternData>("getAntiPatterns", filtered);
       case "rules": {
-        const raw = await rpc<unknown>("getRules", {});
-        return pickArray(raw, "rules");
+        const [raw, coverage, trust] = await Promise.all([
+          rpc<unknown>("getRules", {}),
+          rpc<unknown>("getRuleCoverage", filtered).catch(() => ({
+            rules: [],
+            workspaces: [],
+            matrix: {},
+          })),
+          rpc<unknown>("getRuleTrust", {}).catch(() => ({ pending: [], layers: [] })),
+        ]);
+        return { rules: pickArray(raw, "rules"), coverage, trust };
       }
       case "playground": {
         const [fieldsRaw, functionsRaw, metricsRaw] = await Promise.all([
@@ -144,8 +152,20 @@ export function createCoachController(options: CoachControllerOptions): CoachCon
         return rpc<WorkflowOptimizationData>("getWorkflowOptimization", filtered);
       case "context-health":
         return rpc<ContextHealthData>("getContextHealth", filtered);
-      case "level-up":
-        return rpc<LevelUpData>("getLevelUpData", filtered);
+      case "level-up": {
+        const [level, tools, scan] = await Promise.all([
+          rpc<LevelUpData>("getLevelUpData", filtered),
+          rpc<unknown>("getSdlcToolAnalysis", filtered).catch(() => ({ mcpServers: [] })),
+          rpc<unknown>("getSdlcRepoScan", {}).catch(() => ({ repos: [] })),
+        ]);
+        const toolsRec = isRecord(tools) ? tools : {};
+        const scanRec = isRecord(scan) ? scan : {};
+        return {
+          ...(level as LevelUpData),
+          ...(Array.isArray(toolsRec.mcpServers) ? { mcpServers: toolsRec.mcpServers } : {}),
+          ...(Array.isArray(scanRec.repos) ? { repos: scanRec.repos } : {}),
+        };
+      }
     }
   }
 

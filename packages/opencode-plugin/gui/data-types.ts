@@ -348,6 +348,7 @@ export interface RuleSummary {
   tags?: string[];
   triggered?: boolean;
   sourceFilePath?: string;
+  thresholds?: Record<string, number>;
   evaluationError?: string;
 }
 
@@ -659,4 +660,117 @@ export interface LevelUpData {
   workflowOptimization?: WorkflowOptimizationData;
   antiPatterns?: AntiPatternData;
   workTypes?: Record<string, number> | WorkTypeEntry[];
+  mcpServers?: SdlcMcpServer[];
+  repos?: SdlcRepo[];
+}
+
+/* ---- Generation, catalog, trust, coverage & SDLC ---- */
+
+export interface QuizQuestion {
+  question?: string;
+  choices?: string[];
+  correctIndex?: number;
+  explanation?: string;
+  difficulty?: string;
+  topic?: string;
+}
+
+export interface LearningResource {
+  title?: string;
+  url?: string;
+  type?: string;
+  reason?: string;
+}
+
+export interface CatalogItem {
+  kind?: string;
+  id?: string;
+  title?: string;
+  description?: string;
+  category?: string;
+  path?: string;
+  url?: string;
+  relevanceScore?: number;
+  matchReasons?: string[];
+}
+
+export interface PendingRuleFile {
+  filePath?: string;
+  layer?: string;
+  kind?: string;
+  hash?: string;
+  preview?: string;
+}
+
+export interface RuleLayerInfo {
+  layer?: string;
+  directory?: string;
+  exists?: boolean;
+  ruleCount?: number;
+}
+
+export interface RuleTrustData {
+  pending?: PendingRuleFile[];
+  layers?: RuleLayerInfo[];
+}
+
+export interface RuleCoverageData {
+  rules?: { id?: string; name?: string; group?: string }[];
+  workspaces?: string[];
+  matrix?: Record<string, Record<string, number>>;
+  error?: string;
+}
+
+export interface ContextReviewFinding {
+  category?: string;
+  severity?: string;
+  file?: string;
+  finding?: string;
+  suggestion?: string;
+}
+
+export interface ContextReviewResult {
+  workspaceId?: string;
+  workspaceName?: string;
+  overallGrade?: string;
+  overallScore?: number;
+  categoryScores?: Record<string, number>;
+  findings?: ContextReviewFinding[];
+  summary?: string;
+}
+
+export interface ContextSessionDetail {
+  sessionId?: string;
+  date?: string;
+  requestCount?: number;
+  requestsWithTokens?: number;
+  avgUtilization?: number;
+  peakUtilization?: number;
+  compactionCount?: number;
+  score?: number;
+  verdict?: string;
+}
+
+export interface WorkspaceContextSessions {
+  workspaceName?: string;
+  sessions?: ContextSessionDetail[];
+}
+
+export interface SdlcMcpServer {
+  id?: string;
+  label?: string;
+  category?: string;
+  toolCalls?: number;
+  isSdlcRelevant?: boolean;
+}
+
+export interface SdlcRepo {
+  workspaceId?: string;
+  workspaceName?: string;
+  rootPath?: string;
+  isGitRepo?: boolean;
+  branch?: string;
+  hasAgentsMd?: boolean;
+  hasPackageJson?: boolean;
+  languages?: string[];
 }

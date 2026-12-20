@@ -13,7 +13,7 @@ import type {
 } from "./data-types";
 import { asFiniteNumber, formatNum, pctText, practiceGroupLabel } from "./format";
 import { asArray, asData } from "./page-utils";
-import { bulletList, dataTable, emptyState, notice, pageHeader, section, statCard } from "./components";
+import { bulletList, dataTable, emptyState, loadingView, notice, pageHeader, section, statCard } from "./components";
 
 const TAB_IDS: ContextTab[] = ["quality", "management", "cache", "token-types"];
 
@@ -55,8 +55,51 @@ function qualityTab(ctx: PageContext, d: Partial<ContextHealthData>): (UiNode | 
   );
   const withInstructions = workspaces.filter((w) => w.hasInstructions === true).length;
 
+  const reviewControls: (UiNode | null)[] = [
+    ui.row({ gap: 8, wrap: true, align: "center" }, [
+      ui.button({
+        key: "context-review-button",
+        text: "Review Context Files",
+        icon: "sparkle",
+        variant: "primary",
+        disabled: !ctx.llm || ctx.ui.context.reviewStatus === "loading",
+        loading: ctx.ui.context.reviewStatus === "loading",
+        onPress: () => ctx.actions.reviewContextFiles(),
+      }),
+      ui.text(
+        ctx.llm
+          ? "Reviews the resolved workspace instruction files with your configured model on demand."
+          : "LLM review is unavailable on this server.",
+        { size: 11, color: "text-weak", wrap: true },
+      ),
+    ]),
+    ctx.ui.context.reviewError ? ui.text(ctx.ui.context.reviewError, { size: 12, color: "status-danger", wrap: true }) : null,
+    ctx.ui.context.reviews.length > 0
+      ? section("AI Context Review", [
+          ui.col({ gap: 8 }, ctx.ui.context.reviews.map((review, i) =>
+            ui.frame({ key: `review-${review.workspaceId ?? i}-${i}`, direction: "col", gap: 4, pad: 10, fill: "surface-1", border: "border-weak", radius: 8 }, [
+              ui.row({ gap: 6, wrap: true, align: "center" }, [
+                ui.badge({ text: review.overallGrade || "C", variant: (review.overallGrade === "A" || review.overallGrade === "B") ? "success" : review.overallGrade === "F" ? "danger" : "warning" }),
+                ui.text(review.workspaceName || review.workspaceId || "Workspace", { size: 12, weight: "semibold", color: "text-strong" }),
+                ui.text(`${Math.round(asFiniteNumber(review.overallScore))}/100`, { size: 11, color: "text-weak" }),
+              ]),
+              review.summary ? ui.text(review.summary, { size: 12, color: "text-base", wrap: true }) : null,
+              ...(review.findings ?? []).slice(0, 4).map((finding, fi) =>
+                ui.text(`• [${finding.severity || "warning"}] ${finding.file || "context"}: ${finding.finding || ""}${finding.suggestion ? ` — ${finding.suggestion}` : ""}`, {
+                  key: `review-${i}-finding-${fi}`,
+                  size: 11,
+                  color: "text-weak",
+                  wrap: true,
+                }),
+              ),
+            ]),
+          )),
+        ])
+      : null,
+  ];
+
   if (!d.configHealth || (workspaces.length === 0 && signals.length === 0)) {
-    return [emptyState("Context quality data is not reported for this filter.")];
+    return [...reviewControls, emptyState("Context quality data is not reported for this filter.")];
   }
 
   const workspaceRows = workspaces.map((w, i) => {
@@ -91,6 +134,7 @@ function qualityTab(ctx: PageContext, d: Partial<ContextHealthData>): (UiNode | 
       statCard("Active Workspaces", formatNum(workspaces.length)),
       statCard("With Context Files", `${withInstructions}/${workspaces.length}`),
     ]),
+    ...reviewControls,
     section("Agentic Readiness", [
       signals.length === 0
         ? ui.text("No agentic readiness signals reported.", { size: 12, color: "text-weak" })
@@ -144,7 +188,7 @@ function qualityTab(ctx: PageContext, d: Partial<ContextHealthData>): (UiNode | 
   ];
 }
 
-function managementTab(d: Partial<ContextHealthData>): (UiNode | null)[] {
+function managementTab(ctx: PageContext, d: Partial<ContextHealthData>): (UiNode | null)[] {
   const cm: ContextManagementData = d.contextManagement ?? {};
   const workspaces = asArray<WorkspaceContextScore>(cm.workspaces).filter((w) => w && typeof w === "object");
   const trend = asArray<{ label?: string; avgUtilization?: number; compactions?: number }>(cm.trend);
@@ -170,6 +214,7 @@ function managementTab(d: Partial<ContextHealthData>): (UiNode | null)[] {
 
   const workspaceRows = workspaces.map((w, i) => ({
     id: `${w.workspaceId ?? w.workspaceName ?? "ws"}-${i}`,
+    workspaceId: w.workspaceId ?? "",
     workspace: w.workspaceName || w.workspaceId || "—",
     sessions: asFiniteNumber(w.sessionCount),
     tokensReq: asFiniteNumber(w.requestsWithTokens),
@@ -249,8 +294,48 @@ function managementTab(d: Partial<ContextHealthData>): (UiNode | null)[] {
         ],
         workspaceRows,
         "No workspaces with token data found.",
+        {
+          onRowPress: (row) => {
+            if (row.workspaceId) ctx.actions.selectContextWorkspace(String(row.workspaceId));
+          },
+        },
       ),
+      ui.text("Click a workspace row to load its session context drilldown.", { size: 11, color: "text-weak" }),
     ]),
+    ctx.ui.context.selectedWorkspace
+      ? section(`Session Drilldown · ${ctx.ui.context.sessions?.workspaceName || ctx.ui.context.selectedWorkspace}`, [
+          ctx.ui.context.sessionsStatus === "loading"
+            ? loadingView("Loading sessions")
+            : ctx.ui.context.sessionsError
+              ? ui.text(ctx.ui.context.sessionsError, { size: 12, color: "status-danger" })
+              : dataTable(
+                  [
+                    { key: "sessionId", title: "Session", width: "full", mono: true },
+                    { key: "date", title: "Date", width: 100 },
+                    { key: "requests", title: "Requests", width: 80, align: "end" },
+                    { key: "tokensReq", title: "Token reqs", width: 85, align: "end" },
+                    { key: "avgUtil", title: "Avg util", width: 80, align: "end" },
+                    { key: "peakUtil", title: "Peak util", width: 80, align: "end" },
+                    { key: "compactions", title: "Compactions", width: 95, align: "end" },
+                    { key: "score", title: "Score", width: 75, align: "end" },
+                    { key: "verdict", title: "Verdict", width: 90 },
+                  ],
+                  (ctx.ui.context.sessions?.sessions ?? []).map((session, i) => ({
+                    id: `${session.sessionId ?? i}-${i}`,
+                    sessionId: session.sessionId || "—",
+                    date: session.date || "—",
+                    requests: asFiniteNumber(session.requestCount),
+                    tokensReq: asFiniteNumber(session.requestsWithTokens),
+                    avgUtil: pctText(session.avgUtilization),
+                    peakUtil: pctText(session.peakUtilization),
+                    compactions: asFiniteNumber(session.compactionCount),
+                    score: `${Math.round(asFiniteNumber(session.score))}/100`,
+                    verdict: session.verdict || "—",
+                  })),
+                  "No session context details for this workspace.",
+                ),
+        ])
+      : null,
     trend.length > 0
       ? section("Context Utilization Trend", [
           dataTable(
@@ -567,7 +652,7 @@ export function renderContextPage(ctx: PageContext): UiNode {
   const tab = ctx.ui.contextTab;
   const body =
     tab === "management"
-      ? managementTab(d)
+      ? managementTab(ctx, d)
       : tab === "cache"
         ? cacheTab(d)
         : tab === "token-types"

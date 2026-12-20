@@ -37,7 +37,8 @@ Artifacts go to `--out` (default `/tmp/opencode/coach-qa`):
 
 - `report.json` — pass/fail, checks, snapshots, window keys
 - `app.log` — Desktop process output for that run
-- `01-dashboard.png` … `14-level-*.png` — snapshots of pages and tabs
+- `01-dashboard.png` … `14-level-*.png` — snapshots of pages and tabs (including catalog
+  results, context review, learning results, and share export confirmation)
 
 ### How it works
 
@@ -51,9 +52,15 @@ Artifacts go to `--out` (default `/tmp/opencode/coach-qa`):
   it, and locates the opened Coach window.
 - Drives pages via nav keys (`nav-dashboard`, `nav-timeline`, …), checks page content, checks
   Context Health and Level Up tabs, expands the Playground field reference, selects and tests the
-  `lazy-prompting` rule (read-only, no save), and clicks Sync.
-- Asserts no `Harness` / `Harnesses` labels, headers, tabs, or `filter-harness` controls appear and
-  that `harness` is not listed as a Data Explorer/Playground field.
+  `lazy-prompting` rule (read-only, no save), clicks Explain Rule, checks threshold sliders, trust
+  panel, and coverage heatmap, and clicks Sync.
+- Exercises explicit on-demand flows and verifies real outcomes: Skill Finder community catalog
+  discovery must return installable matches (or a named fetch failure), Context Health review must
+  render a `review-*` workspace review card, Learning must render quiz and resource cards, Share
+  must export a valid PNG file (PNG signature + non-trivial size), SDLC must render MCP and repo
+  scan sections, and Context Management must open a workspace Session Drilldown.
+- Asserts no `Harness` / `Harnesses` labels, headers, tabs, or `filter-harness` controls appear,
+  no Copilot wording appears, and `harness` is not listed as a Data Explorer/Playground field.
 
 ### Headless caveat
 
@@ -69,12 +76,15 @@ inspection of the shell, but not for plugin data pages.
 - Plugin titlebar entry and detached dashboard window opening from the titlebar
 - Dashboard real-data load, Timeline, Coding Moments, Output, Patterns, Curiosity, Anti-Patterns
 - Rules list, rule detail view, live Test Rule (example: `Flagged 5 / 74 · 7%`)
+- Rule Explain result, threshold sliders, Local Rules & Trust panel, Rule Coverage Heatmap
 - Rule Playground field reference (39 fields, no `harness` field)
 - Data Explorer (no `harness` field; selects a field and checks the capped field tables
   clip/scroll without overlapping Distribution)
-- Skill Finder
-- Context Health tabs: Context Quality, Context Management, Prompt Cache, Token Types
-- Level Up tabs: Learning, Achievements, Agentic SDLC, Share
+- Skill Finder community catalog discovery (installable matches rendered)
+- Context Health tabs (Context Quality, Context Management, Prompt Cache, Token Types), AI
+  instruction review render, and workspace Session Drilldown
+- Level Up tabs (Learning, Achievements, Agentic SDLC, Share), quiz/resource results, SDLC MCP +
+  repository scan sections, and valid PNG share card export
 - Sync completion
 - Harness and Copilot wording absence across all visited pages
 
@@ -84,6 +94,9 @@ inspection of the shell, but not for plugin data pages.
   detached window)
 - Workspace and date-range filter selection behavior
 - Save Rule (writes to the personal rules directory; intentionally not triggered by the test)
+- Rule Approve/Reject and catalog Install clicks (they write to the local home; covered by unit
+  tests with temporary homes instead of the live Desktop run)
+- Threshold slider drag persistence (rendered and unit-tested)
 - Plugin approval/re-approval dialog in **Settings → Extensions → Plugins**
 - Chat surface: `coach` agent, slash commands (`/coach-summary`, `/coach-improve`, `/coach-flow`),
   and the 12 `coach_*` tools in a live session
@@ -101,14 +114,20 @@ inspection of the shell, but not for plugin data pages.
    harness selector or harness breakdown.
 6. Visit all 13 pages: Dashboard, Timeline, Coding Moments, Output, Patterns, Curiosity,
    Anti-Patterns, Rules, Rule Playground, Data Explorer, Skill Finder, Context Health, Level Up.
-7. Rules: select a rule, edit, **Test Rule**, **Generate from description**, **Save Rule**.
-8. Playground / Data Explorer: verify `harness` is not in the field list.
-9. Context Health: switch Context Quality / Context Management / Prompt Cache / Token Types; verify
-   no harness tables/columns.
-10. Level Up: switch Learning / Achievements / Agentic SDLC / Share; verify no harness text.
-11. Chat: run `/coach-summary` and `/coach-flow`; verify 12 `coach_*` tools are available and
+7. Rules: select a rule, edit, **Test Rule**, **Generate from description**, **Explain Rule**,
+   move a threshold slider, **Save Rule**; verify the saved rule appears under Local Rules & Trust
+   pending approval, then **Approve** it and confirm it loads; check Rule Coverage Heatmap.
+8. Skill Finder: **Find matching catalog items**, then **Install** one and verify the file lands
+   under `~/.config/opencode/{skills,agents,instructions}`.
+9. Playground / Data Explorer: verify `harness` is not in the field list.
+10. Context Health: switch Context Quality / Context Management / Prompt Cache / Token Types; press
+    **Review Context Files** and confirm workspace grades/findings; click a Context Management
+    workspace row and confirm Session Drilldown; verify no harness tables/columns.
+11. Level Up: switch Learning / Achievements / Agentic SDLC / Share; generate quiz + resources,
+    verify MCP/repository scan tables, download PNG card and open the file; verify no harness text.
+12. Chat: run `/coach-summary` and `/coach-flow`; verify 12 `coach_*` tools are available and
     `coach_harnessComparison` is gone.
-12. Check `~/.local/share/opencode/log/opencode.log` for plugin errors.
+13. Check `~/.local/share/opencode/log/opencode.log` for plugin errors.
 
 ## Raw Rune tooling (debugging)
 

@@ -262,7 +262,11 @@ describe("coach shell controller loading", () => {
     await tasks.shift()!();
     expect(controller.state().pages["rules|30d|"]).toEqual({
       status: "ready",
-      data: [{ id: "r1", name: "Rule 1" }],
+      data: {
+        rules: [{ id: "r1", name: "Rule 1" }],
+        coverage: { rules: [], workspaces: [], matrix: {} },
+        trust: { pending: [], layers: [] },
+      },
     });
   });
 
@@ -284,8 +288,8 @@ describe("coach shell controller loading", () => {
     controller.setPage("rules");
     expect(tasks).toHaveLength(1);
     await tasks.shift()!();
-    expect(calls.length).toBe(callsBefore + 1);
-    expect(calls[calls.length - 1].method).toBe("getRules");
+    expect(calls.length).toBe(callsBefore + 3);
+    expect(calls.map((c) => c.method)).toContain("getRules");
   });
 
   it("falls back when getCapabilities fails but sync and workspaces succeed", async () => {

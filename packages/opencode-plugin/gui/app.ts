@@ -13,11 +13,16 @@ import {
 import type { CoachController } from "./shell-controller";
 import { buildWireFilter, filterSummary } from "./format";
 import type {
+  CatalogItem,
   CompiledRule,
+  ContextReviewResult,
   EvaluateResult,
   ExplorerDetail,
   HostCapabilities,
+  LearningResource,
+  QuizQuestion,
   RuleTestResult,
+  WorkspaceContextSessions,
 } from "./data-types";
 import { errorView, loadingView } from "./components";
 import { renderDashboardPage } from "./page-dashboard";
@@ -84,6 +89,17 @@ export interface AppActions {
   toggleRefPanel(panel: "fields" | "functions" | "metrics", open: boolean): void;
   selectExplorerField(name: string): void;
   copyText(id: string, text: string): void;
+  generateQuiz(): void;
+  generateResources(): void;
+  explainRule(): void;
+  updateRuleThreshold(key: string, value: number): void;
+  reviewContextFiles(): void;
+  discoverCatalog(): void;
+  installCatalogItem(path: string, kind: string | undefined, title: string | undefined): void;
+  approveRuleFile(filePath: string): void;
+  rejectRuleFile(filePath: string): void;
+  exportShareCard(): void;
+  selectContextWorkspace(workspaceId: string): void;
 }
 
 export interface RulesUiState {
@@ -99,6 +115,41 @@ export interface RulesUiState {
   saveError?: string;
   generateStatus: "idle" | "loading" | "done" | "error";
   generateMessage?: string;
+  explainStatus?: "idle" | "loading" | "done" | "error";
+  explanation?: string;
+  explainError?: string;
+  thresholdMessage?: string;
+  trustMessage?: string;
+  trustError?: string;
+}
+
+export interface SkillsUiState {
+  catalogStatus: "idle" | "loading" | "done" | "error";
+  catalogItems: CatalogItem[];
+  catalogError?: string;
+  catalogMessage?: string;
+}
+
+export interface ContextUiState {
+  reviewStatus: "idle" | "loading" | "done" | "error";
+  reviews: ContextReviewResult[];
+  reviewError?: string;
+  selectedWorkspace?: string;
+  sessionsStatus: "idle" | "loading" | "done" | "error";
+  sessions?: WorkspaceContextSessions;
+  sessionsError?: string;
+}
+
+export interface LevelUiState {
+  quizStatus: "idle" | "loading" | "done" | "error";
+  quizQuestions: QuizQuestion[];
+  quizError?: string;
+  resourcesStatus: "idle" | "loading" | "done" | "error";
+  resources: LearningResource[];
+  resourcesError?: string;
+  shareStatus: "idle" | "loading" | "done" | "error";
+  shareMessage?: string;
+  shareError?: string;
 }
 
 export interface PlaygroundUiState {
@@ -131,6 +182,9 @@ export interface CoachUiState {
   playground: PlaygroundUiState;
   explorer: ExplorerUiState;
   copied: Record<string, boolean>;
+  skills: SkillsUiState;
+  context: ContextUiState;
+  level: LevelUiState;
 }
 
 export interface PageContext {
@@ -180,6 +234,9 @@ function initialUiState(): CoachUiState {
     },
     explorer: { status: "idle" },
     copied: {},
+    skills: { catalogStatus: "idle", catalogItems: [] },
+    context: { reviewStatus: "idle", reviews: [], sessionsStatus: "idle" },
+    level: { quizStatus: "idle", quizQuestions: [], resourcesStatus: "idle", resources: [], shareStatus: "idle" },
   };
 }
 
@@ -577,6 +634,212 @@ export function createCoachApp(options: AppOptions): CoachApp {
       options.system?.CopyText(text);
       uiState.copied[id] = true;
       bump();
+    },
+    generateQuiz() {
+      uiState.level.quizStatus = "loading";
+      uiState.level.quizError = undefined;
+      bump();
+      options.spawn(async () => {
+        try {
+          const result = await options.rpc<{ questions?: QuizQuestion[] }>("generateLearningQuiz", { filter: wire() });
+          uiState.level.quizQuestions = Array.isArray(result.questions) ? result.questions : [];
+          uiState.level.quizStatus = "done";
+        } catch (error) {
+          uiState.level.quizError = messageOf(error);
+          uiState.level.quizStatus = "error";
+        }
+        bump();
+      });
+    },
+    generateResources() {
+      uiState.level.resourcesStatus = "loading";
+      uiState.level.resourcesError = undefined;
+      bump();
+      options.spawn(async () => {
+        try {
+          const result = await options.rpc<{ resources?: LearningResource[] }>("generateLearningResources", { filter: wire() });
+          uiState.level.resources = Array.isArray(result.resources) ? result.resources : [];
+          uiState.level.resourcesStatus = "done";
+        } catch (error) {
+          uiState.level.resourcesError = messageOf(error);
+          uiState.level.resourcesStatus = "error";
+        }
+        bump();
+      });
+    },
+    explainRule() {
+      const ruleId = uiState.rules.selectedId;
+      if (!ruleId) return;
+      uiState.rules.explainStatus = "loading";
+      uiState.rules.explainError = undefined;
+      bump();
+      options.spawn(async () => {
+        try {
+          const result = await options.rpc<{ ok?: boolean; explanation?: string; error?: string }>("explainRule", {
+            ruleId,
+            filter: wire(),
+          });
+          if (result.ok) {
+            uiState.rules.explainStatus = "done";
+            uiState.rules.explanation = result.explanation ?? "";
+          } else {
+            uiState.rules.explainStatus = "error";
+            uiState.rules.explainError = result.error ?? "Explanation failed.";
+          }
+        } catch (error) {
+          uiState.rules.explainStatus = "error";
+          uiState.rules.explainError = messageOf(error);
+        }
+        bump();
+      });
+    },
+    updateRuleThreshold(key, value) {
+      const ruleId = uiState.rules.selectedId;
+      if (!ruleId) return;
+      options.spawn(async () => {
+        try {
+          const result = await options.rpc<{ ok?: boolean; source?: string; error?: string }>("updateRuleThreshold", {
+            ruleId,
+            key,
+            value,
+          });
+          if (result.ok) {
+            uiState.rules.thresholdMessage = `Threshold ${key} updated.`;
+            if (result.source) options.editors.ruleSource.SetText(result.source);
+            options.controller.invalidatePage("rules");
+          } else {
+            uiState.rules.thresholdMessage = result.error ?? "Threshold update failed.";
+          }
+        } catch (error) {
+          uiState.rules.thresholdMessage = messageOf(error);
+        }
+        bump();
+      });
+    },
+    reviewContextFiles() {
+      uiState.context.reviewStatus = "loading";
+      uiState.context.reviewError = undefined;
+      bump();
+      options.spawn(async () => {
+        try {
+          const result = await options.rpc<{ reviews?: ContextReviewResult[]; error?: string }>("reviewContextFiles", {
+            filter: wire(),
+          });
+          if (result.error) {
+            uiState.context.reviewStatus = "error";
+            uiState.context.reviewError = result.error;
+          } else {
+            uiState.context.reviews = Array.isArray(result.reviews) ? result.reviews : [];
+            uiState.context.reviewStatus = "done";
+          }
+        } catch (error) {
+          uiState.context.reviewStatus = "error";
+          uiState.context.reviewError = messageOf(error);
+        }
+        bump();
+      });
+    },
+    discoverCatalog() {
+      uiState.skills.catalogStatus = "loading";
+      uiState.skills.catalogError = undefined;
+      bump();
+      options.spawn(async () => {
+        try {
+          const result = await options.rpc<{ items?: CatalogItem[] }>("discoverCatalog", { filter: wire() });
+          uiState.skills.catalogItems = Array.isArray(result.items) ? result.items : [];
+          uiState.skills.catalogStatus = "done";
+        } catch (error) {
+          uiState.skills.catalogError = messageOf(error);
+          uiState.skills.catalogStatus = "error";
+        }
+        bump();
+      });
+    },
+    installCatalogItem(path, kind, title) {
+      uiState.skills.catalogMessage = "Installing catalog item…";
+      bump();
+      options.spawn(async () => {
+        try {
+          const result = await options.rpc<{ ok?: boolean; path?: string; error?: string }>("installCatalogItem", {
+            path,
+            kind,
+            title,
+          });
+          uiState.skills.catalogMessage = result.ok
+            ? `Installed to ${result.path ?? "OpenCode skills"}`
+            : result.error ?? "Install failed.";
+        } catch (error) {
+          uiState.skills.catalogMessage = messageOf(error);
+        }
+        bump();
+      });
+    },
+    approveRuleFile(filePath) {
+      options.spawn(async () => {
+        try {
+          const result = await options.rpc<{ ok?: boolean; error?: string }>("approveRuleFile", { filePath });
+          uiState.rules.trustMessage = result.ok ? "Rule approved." : result.error ?? "Approval failed.";
+          if (result.ok) options.controller.invalidatePage("rules");
+        } catch (error) {
+          uiState.rules.trustError = messageOf(error);
+        }
+        bump();
+      });
+    },
+    rejectRuleFile(filePath) {
+      options.spawn(async () => {
+        try {
+          const result = await options.rpc<{ ok?: boolean; error?: string }>("rejectRuleFile", { filePath });
+          uiState.rules.trustMessage = result.ok ? "Rule rejected." : result.error ?? "Rejection failed.";
+          if (result.ok) options.controller.invalidatePage("rules");
+        } catch (error) {
+          uiState.rules.trustError = messageOf(error);
+        }
+        bump();
+      });
+    },
+    exportShareCard() {
+      uiState.level.shareStatus = "loading";
+      uiState.level.shareError = undefined;
+      uiState.level.shareMessage = undefined;
+      bump();
+      options.spawn(async () => {
+        try {
+          const result = await options.rpc<{ ok?: boolean; path?: string; error?: string }>("exportShareCard", { filter: wire() });
+          if (result.ok) {
+            uiState.level.shareStatus = "done";
+            uiState.level.shareMessage = result.path ? `PNG card saved to ${result.path}` : "PNG card exported.";
+          } else {
+            uiState.level.shareStatus = "error";
+            uiState.level.shareError = result.error ?? "Export failed.";
+          }
+        } catch (error) {
+          uiState.level.shareStatus = "error";
+          uiState.level.shareError = messageOf(error);
+        }
+        bump();
+      });
+    },
+    selectContextWorkspace(workspaceId) {
+      uiState.context.selectedWorkspace = workspaceId;
+      uiState.context.sessionsStatus = "loading";
+      uiState.context.sessions = undefined;
+      uiState.context.sessionsError = undefined;
+      bump();
+      options.spawn(async () => {
+        try {
+          const result = await options.rpc<WorkspaceContextSessions>("getWorkspaceContextSessions", {
+            workspaceId,
+            filter: wire(),
+          });
+          uiState.context.sessions = result;
+          uiState.context.sessionsStatus = "done";
+        } catch (error) {
+          uiState.context.sessionsError = messageOf(error);
+          uiState.context.sessionsStatus = "error";
+        }
+        bump();
+      });
     },
   };
 

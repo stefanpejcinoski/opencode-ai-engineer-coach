@@ -496,6 +496,31 @@ def main() -> int:
         assert_no_harness(detail_elements, "rules detail")
         assert_no_copilot(detail_elements, "rules detail")
         checks.append("rules list, detail view, and live Test Rule work")
+        if "threshold-minChars" not in keys(detail_elements):
+            raise QaError("Rule threshold sliders did not render")
+        click_key(client, coach_window, "rule-explain-button")
+        wait_tree(
+            client,
+            coach_window,
+            lambda els: any("Explanation" in t for t in texts(els)),
+            "rule explanation",
+            timeout=90,
+        )
+        checks.append("rule explanation flow renders")
+        nav("rules")
+        wait_tree(
+            client,
+            coach_window,
+            lambda els: contains_any(texts(els), ["Rule Coverage Heatmap", "Available Rules"]),
+            "rules coverage view",
+            timeout=30,
+        )
+        rules_elements = get_tree(client, coach_window)[1]
+        if not contains_any(texts(rules_elements), ["Local Rules & Trust"]):
+            raise QaError("Local Rules & Trust section is missing")
+        if not contains_any(texts(rules_elements), ["Rule Coverage Heatmap"]):
+            raise QaError("Rule Coverage Heatmap is missing")
+        checks.append("rule threshold sliders, trust panel, and coverage heatmap render")
         snap("08-rules-test-result")
 
         nav("playground")
@@ -583,13 +608,53 @@ def main() -> int:
             ["Discover repeated, workflow-like prompts", "No repeated patterns found"],
             "skill finder",
         )
-        checks.append("skill finder renders without harness labels")
+        click_key(client, coach_window, "skills-discover-button")
+        catalog_elements = wait_tree(
+            client,
+            coach_window,
+            lambda els: any(
+                isinstance(el.get("key"), str) and el["key"].startswith("catalog-install-")
+                for el in els
+            )
+            or contains_any(
+                texts(els),
+                ["No matching catalog items found", "Failed to fetch", "fetch failed", "Catalog feed"],
+            ),
+            "community catalog results",
+            timeout=90,
+        )
+        install_keys = [
+            el["key"]
+            for el in catalog_elements
+            if isinstance(el.get("key"), str) and el["key"].startswith("catalog-install-")
+        ]
+        if not install_keys:
+            catalog_texts = texts(catalog_elements)
+            if contains_any(catalog_texts, ["Failed to fetch", "fetch failed", "Catalog feed"]):
+                raise QaError(f"Community catalog fetch failed: {catalog_texts[-20:]}")
+        checks.append(
+            "community catalog returns installable matches"
+            if install_keys
+            else "community catalog returned empty result"
+        )
         snap("11-skill-finder")
 
         # Context Health tabs
         nav("context-health")
-        wait_page(client, coach_window, ["Context Quality"], "context health")
+        wait_page(client, coach_window, ["Context Quality"], "context health", timeout=60)
         assert_no_harness(get_tree(client, coach_window)[1], "context quality")
+        click_key(client, coach_window, "context-review-button")
+        review_elements = wait_tree(
+            client,
+            coach_window,
+            lambda els: any(
+                isinstance(el.get("key"), str) and el["key"].startswith("review-")
+                for el in els
+            ),
+            "context review result",
+            timeout=120,
+        )
+        checks.append("context review returns workspace grades and findings")
         checks.append("context health quality tab renders with no harness section")
         snap("12-context-quality")
 
@@ -603,20 +668,92 @@ def main() -> int:
             wait_page(client, coach_window, markers, f"context health {label}")
             assert_no_harness(get_tree(client, coach_window)[1], f"context health {label}")
             snap(f"13-context-{label}")
+        # Session drilldown from management tab
+        click_key(client, coach_window, "tab-management")
+        wait_page(client, coach_window, ["Context Score", "Context management data is not reported"], "context health management")
+        management_elements = get_tree(client, coach_window)[1]
+        row_keys = [
+            el["key"]
+            for el in management_elements
+            if isinstance(el.get("key"), str) and el["key"].startswith("row-") and el["key"] != "table-header"
+        ]
+        if not row_keys:
+            raise QaError("No context management workspace row available for session drilldown")
+        click_key(client, coach_window, row_keys[0])
+        wait_tree(
+            client,
+            coach_window,
+            lambda els: contains_any(texts(els), ["Session Drilldown"]),
+            "context session drilldown",
+            timeout=30,
+        )
+        checks.append("context health workspace session drilldown opens")
         checks.append("context health tabs render with no harness tables/labels")
 
         # Level Up tabs
         nav("level-up")
         wait_page(client, coach_window, ["Grow your agentic engineering practice"], "level up")
+        learning_elements = get_tree(client, coach_window)[1]
+        if "levelup-quiz-button" not in keys(learning_elements):
+            raise QaError("Generate quiz button is missing (LLM features unavailable?)")
+        click_key(client, coach_window, "levelup-quiz-button")
+        quiz_elements = wait_tree(
+            client,
+            coach_window,
+            lambda els: any(el.get("key") == "quiz-0" for el in els)
+            or any("failed" in t.lower() or "error" in t.lower() or "unavailable" in t.lower() for t in texts(els)),
+            "learning quiz",
+            timeout=120,
+        )
+        if not any(el.get("key") == "quiz-0" for el in quiz_elements):
+            raise QaError(f"Learning quiz did not render questions: {texts(quiz_elements)[-20:]}")
+        click_key(client, coach_window, "levelup-resources-button")
+        resource_elements = wait_tree(
+            client,
+            coach_window,
+            lambda els: any(el.get("key") == "resource-0" for el in els)
+            or any("failed" in t.lower() or "error" in t.lower() or "unavailable" in t.lower() for t in texts(els)),
+            "learning resources",
+            timeout=120,
+        )
+        if not any(el.get("key") == "resource-0" for el in resource_elements):
+            raise QaError(f"Learning resources did not render: {texts(resource_elements)[-20:]}")
+        checks.append("learning quiz and resource generation return results")
         for tab_key, markers, label in [
             ("tab-achievements", ["XP", "unlocked"], "achievements"),
-            ("tab-sdlc", ["Agentic SDLC Score", "Work Type Distribution", "No SDLC data"], "sdlc"),
-            ("tab-share", ["Agentic Engineering Stats", "Copy summary"], "share"),
-            ("tab-learning", ["Focus Tips", "Learning Center", "No focus tips"], "learning"),
+            ("tab-sdlc", ["Agentic SDLC Score", "Work Type Distribution", "MCP Servers"], "sdlc"),
+            ("tab-share", ["Agentic Engineering Stats", "Copy summary", "Download PNG card"], "share"),
+            ("tab-learning", ["Focus Tips", "Learning Center", "Generate quiz"], "learning"),
         ]:
             click_key(client, coach_window, tab_key)
             wait_page(client, coach_window, markers, f"level up {label}")
             assert_no_harness(get_tree(client, coach_window)[1], f"level up {label}")
+            if label == "sdlc":
+                sdlc_elements = get_tree(client, coach_window)[1]
+                if not contains_any(texts(sdlc_elements), ["Repository Scan"]):
+                    raise QaError("SDLC repository scan section is missing")
+                checks.append("SDLC MCP and repository scan sections render")
+            if label == "share":
+                click_key(client, coach_window, "share-download-button")
+                share_elements = wait_tree(
+                    client,
+                    coach_window,
+                    lambda els: contains_any(texts(els), ["PNG card saved to", "Export failed", "failed"]),
+                    "share PNG export",
+                    timeout=30,
+                )
+                share_texts = texts(share_elements)
+                saved = next((t for t in share_texts if "PNG card saved to" in t), None)
+                if not saved:
+                    raise QaError(f"Share PNG export failed: {share_texts[-20:]}")
+                exported_path = saved.split("PNG card saved to ", 1)[1].strip()
+                if not os.path.exists(exported_path):
+                    raise QaError(f"Share PNG path does not exist: {exported_path}")
+                with open(exported_path, "rb") as handle:
+                    png = handle.read()
+                if png[:8] != b"\x89PNG\r\n\x1a\n" or len(png) < 1000:
+                    raise QaError(f"Share export is not a valid PNG: {exported_path}")
+                checks.append("share PNG card exports a valid PNG file")
             snap(f"14-level-{label}")
         checks.append("level up tabs render with no harness labels")
 

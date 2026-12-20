@@ -20,7 +20,7 @@ import {
   sum,
 } from "./format";
 import { asArray, asData } from "./page-utils";
-import { bulletList, dataTable, emptyState, notice, pageHeader, section, statCard } from "./components";
+import { bulletList, dataTable, emptyState, loadingView, notice, pageHeader, section, statCard } from "./components";
 
 const LEVEL_TABS: LevelTab[] = ["learning", "achievements", "sdlc", "share"];
 
@@ -60,16 +60,68 @@ function flowCard(flow: FlowStateData | undefined): UiNode[] {
 
 function learningTab(ctx: PageContext, d: Partial<LevelUpData>): (UiNode | null)[] {
   const langLabels = d.codeProduction?.byLanguage?.labels ?? [];
+  const levelUi = ctx.ui.level;
+  const questions = levelUi.quizQuestions;
+  const resources = levelUi.resources;
   return [
     !ctx.llm
       ? notice(
-          "Learning Center AI quizzes and code comparisons require LLM features, which are off on this server. Focus tips from your local flow analysis are shown below.",
+          "Learning Center AI quizzes and resources require LLM features, which are off on this server. Local focus tips are shown below.",
           "warning",
         )
       : notice(
-          "AI-generated quizzes, resources and Did You Know tips are not available in the desktop GUI. Local focus tips are shown below.",
+          "Generate a short quiz or learning resources from your local OpenCode data with your configured model. Nothing is sent until you press a button.",
           "info",
         ),
+    ui.row({ gap: 8, wrap: true, align: "center" }, [
+      ui.button({
+        key: "levelup-quiz-button",
+        text: "Generate quiz",
+        variant: "primary",
+        disabled: !ctx.llm || levelUi.quizStatus === "loading",
+        loading: levelUi.quizStatus === "loading",
+        onPress: () => ctx.actions.generateQuiz(),
+      }),
+      ui.button({
+        key: "levelup-resources-button",
+        text: "Find learning resources",
+        variant: "outline",
+        disabled: !ctx.llm || levelUi.resourcesStatus === "loading",
+        loading: levelUi.resourcesStatus === "loading",
+        onPress: () => ctx.actions.generateResources(),
+      }),
+    ]),
+    levelUi.quizError ? ui.text(levelUi.quizError, { size: 12, color: "status-danger", wrap: true }) : null,
+    questions.length > 0
+      ? section("Practice Quiz", [
+          ui.col({ gap: 8 }, questions.map((q, i) =>
+            ui.frame({ key: `quiz-${i}`, direction: "col", gap: 4, pad: 10, fill: "surface-1", border: "border-weak", radius: 8 }, [
+              ui.text(`${i + 1}. ${q.question ?? "Question"}`, { size: 12, weight: "semibold", color: "text-strong", wrap: true }),
+              ui.text((q.choices ?? []).map((choice, ci) => `${String.fromCharCode(65 + ci)}. ${choice}`).join("   "), { size: 11, color: "text-base", wrap: true }),
+              q.explanation ? ui.text(`Answer: ${String.fromCharCode(65 + (q.correctIndex ?? 0))} — ${q.explanation}`, { size: 11, color: "text-weak", wrap: true }) : null,
+            ]),
+          )),
+        ])
+      : levelUi.quizStatus === "loading"
+        ? loadingView("Generating quiz")
+        : null,
+    levelUi.resourcesError ? ui.text(levelUi.resourcesError, { size: 12, color: "status-danger", wrap: true }) : null,
+    resources.length > 0
+      ? section("Learning Resources", [
+          ui.col({ gap: 6 }, resources.map((resource, i) =>
+            ui.frame({ key: `resource-${i}`, direction: "col", gap: 2, pad: 10, fill: "surface-1", border: "border-weak", radius: 8 }, [
+              ui.row({ gap: 6, wrap: true, align: "center" }, [
+                ui.text(resource.title ?? "Resource", { size: 12, weight: "semibold", color: "text-strong", wrap: true }),
+                resource.type ? ui.badge({ text: resource.type, variant: "subtle" }) : null,
+              ]),
+              resource.url ? ui.text(resource.url, { size: 11, color: "status-info", wrap: true }) : null,
+              resource.reason ? ui.text(resource.reason, { size: 11, color: "text-weak", wrap: true }) : null,
+            ]),
+          )),
+        ])
+      : levelUi.resourcesStatus === "loading"
+        ? loadingView("Finding resources")
+        : null,
     ...flowCard(d.flowState),
     section("Languages You Code With", [
       langLabels.length === 0
@@ -192,7 +244,7 @@ function achievementsTab(d: Partial<LevelUpData>): (UiNode | null)[] {
   ];
 }
 
-function sdlcTab(d: Partial<LevelUpData>): (UiNode | null)[] {
+function sdlcTab(ctx: PageContext, d: Partial<LevelUpData>): (UiNode | null)[] {
   const entries = workTypeEntries(d.workTypes);
   const totalTurns = sum(entries.map((e) => e.count));
   const byType = new Map(entries.map((e) => [e.type.toLowerCase(), e.count]));
@@ -276,10 +328,40 @@ function sdlcTab(d: Partial<LevelUpData>): (UiNode | null)[] {
         workflowRows,
         "No workflow clusters in this range.",
       ),
-      ui.text("MCP server integration details are not included in the desktop Level Up payload.", {
-        size: 11,
-        color: "text-weaker",
-      }),
+      dataTable(
+        [
+          { key: "label", title: "MCP server", width: "full" },
+          { key: "category", title: "Category", width: 150 },
+          { key: "toolCalls", title: "Tool calls", width: 90, align: "end" },
+        ],
+        (d.mcpServers ?? []).map((server, i) => ({
+          id: `mcp-${server.id ?? i}-${i}`,
+          label: server.label || server.id || "MCP server",
+          category: server.category || "Other",
+          toolCalls: asFiniteNumber(server.toolCalls),
+        })),
+        "No MCP server tool calls in this range.",
+      ),
+    ]),
+    section("Repository Scan", [
+      dataTable(
+        [
+          { key: "workspace", title: "Workspace", width: "full" },
+          { key: "branch", title: "Branch", width: 120 },
+          { key: "git", title: "Git", width: 70 },
+          { key: "agents", title: "AGENTS.md", width: 90 },
+          { key: "languages", title: "Detected stack", width: 180 },
+        ],
+        (d.repos ?? []).map((repo, i) => ({
+          id: `repo-${repo.workspaceId ?? i}-${i}`,
+          workspace: repo.workspaceName || repo.rootPath || "—",
+          branch: repo.branch || "—",
+          git: repo.isGitRepo ? "yes" : "no",
+          agents: repo.hasAgentsMd ? "yes" : "no",
+          languages: (repo.languages ?? []).join(", ") || "—",
+        })),
+        "No repository scan data available.",
+      ),
     ]),
     insights
       ? section("SDLC Insights", [
@@ -366,12 +448,18 @@ function shareTab(ctx: PageContext, d: Partial<LevelUpData>): (UiNode | null)[] 
         variant: "primary",
         onPress: () => ctx.actions.copyText(copiedKey, summaryText),
       }),
-      ui.text("Image download and file export are not yet implemented in the desktop GUI — copy the summary instead.", {
-        size: 11,
-        color: "text-weak",
-        wrap: true,
+      ui.button({
+        key: "share-download-button",
+        text: "Download PNG card",
+        icon: "download",
+        variant: "outline",
+        disabled: ctx.ui.level.shareStatus === "loading",
+        loading: ctx.ui.level.shareStatus === "loading",
+        onPress: () => ctx.actions.exportShareCard(),
       }),
     ]),
+    ctx.ui.level.shareMessage ? ui.text(ctx.ui.level.shareMessage, { size: 11, color: "status-success", wrap: true }) : null,
+    ctx.ui.level.shareError ? ui.text(ctx.ui.level.shareError, { size: 11, color: "status-danger", wrap: true }) : null,
     section("Summary Text", [
       ui.code({ content: summaryText, language: "markdown", wrap: true, maxLines: 12 }),
     ]),
@@ -385,12 +473,15 @@ export function renderLevelUpPage(ctx: PageContext): UiNode {
     tab === "achievements"
       ? achievementsTab(d)
       : tab === "sdlc"
-        ? sdlcTab(d)
+        ? sdlcTab(ctx, d)
         : tab === "share"
           ? shareTab(ctx, d)
           : learningTab(ctx, d);
 
-  if (Object.keys(d).length === 0) {
+  const hasData = Object.entries(d).some(
+    ([key, value]) => key !== "mcpServers" && key !== "repos" && value != null,
+  );
+  if (!hasData) {
     return ui.col({ gap: 16, grow: 1 }, [
       pageHeader("Level Up", "Learning, achievements, agentic SDLC and sharing"),
       emptyState("No Level Up data available for this filter."),
