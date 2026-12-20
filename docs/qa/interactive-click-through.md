@@ -76,7 +76,7 @@ inspection of the shell, but not for plugin data pages.
 - Context Health tabs: Context Quality, Context Management, Prompt Cache, Token Types
 - Level Up tabs: Learning, Achievements, Agentic SDLC, Share
 - Sync completion
-- Harness absence across all visited pages
+- Harness and Copilot wording absence across all visited pages
 
 ### Not covered automatically (do these manually)
 

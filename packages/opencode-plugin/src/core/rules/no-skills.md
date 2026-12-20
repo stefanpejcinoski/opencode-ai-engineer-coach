@@ -12,17 +12,17 @@ thresholds:
 ---
 
 # Description
-Detects when no requests use Copilot skills, missing out on specialized domain knowledge.
+Detects when no requests use OpenCode skills, missing out on specialized domain knowledge.
 
 # When Triggered
-No requests use Copilot skills. Skills provide specialized domain knowledge beyond general coding.
+No requests use OpenCode skills. Skills provide specialized domain knowledge beyond general coding.
 
 # How to Improve
-Explore available skills in your IDE. Skills can help with specific frameworks, cloud providers, and development workflows.
+Explore available skills in OpenCode. Skills can help with specific frameworks, cloud providers, and development workflows.
 
 # Examples
-Skills extend Copilot with domain expertise
-Check VS Code extensions for available skills
+Skills extend OpenCode with domain expertise
+Add skills to your OpenCode configuration for reusable domain knowledge
 
 # Detection Logic
 ```detect

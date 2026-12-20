@@ -477,8 +477,8 @@ function richResponses() {
             composition: {
               sources: [
                 {
-                  source: "copilot-cli",
-                  label: "Copilot App and CLI",
+                  source: "opencode",
+                  label: "OpenCode",
                   harnesses: ["OpenCode"],
                   breakdown: {
                     slices: [
@@ -494,7 +494,7 @@ function richResponses() {
               harnesses: [
                 {
                   harness: "OpenCode",
-                  source: "copilot-cli",
+                  source: "opencode",
                   breakdown: { slices: [{ category: "conversation", pct: 100 }] },
                   totalRequests: 10,
                   requestsWithData: 8,
@@ -520,7 +520,7 @@ function richResponses() {
               },
             ],
             attribution: {
-              label: "Copilot App and CLI",
+              label: "OpenCode",
               harnesses: ["OpenCode"],
               mainCalls: 10,
               breaks: 2,
@@ -542,8 +542,8 @@ function richResponses() {
           tokenTypes: {
             sources: [
               {
-                source: "copilot-cli",
-                label: "Copilot App and CLI",
+                source: "opencode",
+                label: "OpenCode",
                 harnesses: ["OpenCode"],
                 requests: 10,
                 reasoning: {
@@ -994,7 +994,7 @@ describe("GUI populated pages", () => {
     setContextTab("token-types");
     tree = panel.render(view, {});
     expect(json(tree)).not.toContain("Harness");
-    expect(json(tree)).toContain("Copilot App and CLI");
+    expect(json(tree)).toContain("OpenCode");
     expect(json(tree)).toContain("Lower effort for routine edits");
     expect(json(tree)).not.toContain("✓ Reported");
 

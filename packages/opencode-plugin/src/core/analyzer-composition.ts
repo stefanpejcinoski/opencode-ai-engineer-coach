@@ -56,7 +56,7 @@ const TIP_TOOL_RESULTS_SHARE = 40;
 const TIP_CONVERSATION_SHARE = 85;
 
 const HARNESS_SHORT_NAMES = new Map([['GitHub Copilot CLI', 'Copilot CLI'], ['GitHub Copilot App', 'Copilot App']]);
-const OPTIMIZE_GUIDE = 'GitHub\u2019s \u201cOptimizing your AI usage\u201d guide (docs.github.com/en/copilot/tutorials/optimize-ai-usage)';
+const OPTIMIZE_GUIDE = 'the OpenCode docs (opencode.ai/docs)';
 
 /** The source a harness reports composition through, judged by its name. */
 function expectedSource(harness: string): CompositionSource | null {
@@ -248,7 +248,7 @@ function compositionTips(sources: SourceComposition[]): string[] {
     if (tools) tips.push(tools);
     const system = shareOf(breakdown, 'systemInstructions') ?? 0;
     if (system >= TIP_SYSTEM_SHARE) {
-      tips.push(`System instructions take ${Math.round(system)}% of your ${label} prompts. Trim always-on instruction files (copilot-instructions.md, AGENTS.md) and move task-specific guidance into prompt files or skills that load only when needed.`);
+      tips.push(`System instructions take ${Math.round(system)}% of your ${label} prompts. Trim always-on instruction files (AGENTS.md, CLAUDE.md) and move task-specific guidance into prompt files or skills that load only when needed.`);
     }
     const toolResults = shareOf(breakdown, 'toolResults') ?? 0;
     if (toolResults >= TIP_TOOL_RESULTS_SHARE) {

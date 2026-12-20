@@ -95,7 +95,6 @@ export const LOW_MARKDOWN_RATIO = 0.05;              // <5% markdown LoC → lik
 export const LOW_MARKDOWN_MIN_LOC = 100;             // min total AI LoC in a workspace to flag
 export const LOW_MARKDOWN_MIN_WORKSPACES = 1;        // min workspaces with low markdown to flag
 export const OVERSIZED_INSTRUCTION_LINES = 500;      // instruction file too large (lines)
-export const COPILOT_INSTRUCTION_MAX_CHARS = 4000;   // Copilot code review truncation limit
 export const CLAUDE_MD_RECOMMENDED_LINES = 200;      // CLAUDE.md recommended max lines
 
 /* ---- Flow state thresholds ---- */

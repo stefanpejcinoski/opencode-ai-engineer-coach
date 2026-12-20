@@ -640,7 +640,7 @@ function computeContextGaps(reqs: Record<string, unknown>[]): { gapCount: number
   // 1. Sub-agent / multi-agent usage
   const hasSubAgents = reqs.some(r => {
     const name = asStr(r.agentName);
-    return name && name !== 'copilot' && asStr(r.agentMode) === 'agent';
+    return name && name !== 'OpenCode' && asStr(r.agentMode) === 'agent';
   });
   if (!hasSubAgents) gaps.push('No sub-agent usage detected');
 
@@ -736,7 +736,7 @@ function computeReasoningEffortStats(
   };
 }
 
-/* ── Instruction-bloat (oversized .github/copilot-instructions.md) ── */
+/* ── Instruction-bloat (oversized AGENTS.md) ── */
 
 function computeInstructionBloatStats(
   sessions: Record<string, unknown>[],

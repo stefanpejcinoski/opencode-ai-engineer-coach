@@ -67,7 +67,7 @@ function learningTab(ctx: PageContext, d: Partial<LevelUpData>): (UiNode | null)
           "warning",
         )
       : notice(
-          "AI-generated quizzes, resources and Did You Know tips require the VS Code Copilot host and are not available in the desktop GUI. Local focus tips are shown below.",
+          "AI-generated quizzes, resources and Did You Know tips are not available in the desktop GUI. Local focus tips are shown below.",
           "info",
         ),
     ...flowCard(d.flowState),

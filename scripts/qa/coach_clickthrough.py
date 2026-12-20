@@ -161,6 +161,12 @@ def assert_no_harness(elements: list[dict], where: str) -> None:
         raise QaError(f"Harness leaked into {where}: {bad[:5]}")
 
 
+def assert_no_copilot(elements: list[dict], where: str) -> None:
+    bad = [value for value in texts(elements) if "copilot" in value.lower()]
+    if bad:
+        raise QaError(f"Copilot wording leaked into {where}: {bad[:5]}")
+
+
 def contains_any(values: list[str], needles: list[str]) -> bool:
     for value in values:
         if any(needle in value for needle in needles):
@@ -270,6 +276,7 @@ def wait_page(
         timeout=timeout,
     )
     assert_no_harness(elements, page)
+    assert_no_copilot(elements, page)
     return elements
 
 
@@ -485,7 +492,9 @@ def main() -> int:
             "rule test result",
             timeout=30,
         )
-        assert_no_harness(get_tree(client, coach_window)[1], "rules detail")
+        detail_elements = get_tree(client, coach_window)[1]
+        assert_no_harness(detail_elements, "rules detail")
+        assert_no_copilot(detail_elements, "rules detail")
         checks.append("rules list, detail view, and live Test Rule work")
         snap("08-rules-test-result")
 

@@ -94,7 +94,7 @@ export class PatternsAnalyzer extends AnalyzerBase {
       checkId: 'planning-mode', name: 'Planning-First Usage', category: 'Strategy',
       score, status: scoreToStatus(score),
       finding: `${planningReqs.length} of ${reqs.length} requests involve planning (${(ratio * 100).toFixed(1)}%).`,
-      recommendation: score < 70 ? 'Use planning mode before large tasks to help Copilot understand the big picture.' : 'Good use of planning.',
+      recommendation: score < 70 ? 'Use planning mode before large tasks to help OpenCode understand the big picture.' : 'Good use of planning.',
     };
   }
 
@@ -138,7 +138,7 @@ export class PatternsAnalyzer extends AnalyzerBase {
     return {
       checkId: 'feature-usage', name: 'Feature Breadth', category: 'Features',
       score, status: scoreToStatus(score),
-      finding: `Using ${count} distinct Copilot features.`,
+      finding: `Using ${count} distinct OpenCode features.`,
       recommendation: score < 70 ? 'Explore more features: agents, slash commands, file references, custom instructions, skills.' : 'Great feature breadth.',
     };
   }
@@ -158,7 +158,7 @@ export class PatternsAnalyzer extends AnalyzerBase {
       checkId: 'parallelism', name: 'Parallelism', category: 'Productivity',
       score, status: scoreToStatus(score),
       finding: `Average ${avgParallel.toFixed(1)} concurrent sessions per active day.`,
-      recommendation: score < 70 ? 'Try running multiple Copilot sessions to keep work moving while waiting for responses.' : 'Good parallel session usage.',
+      recommendation: score < 70 ? 'Try running multiple OpenCode sessions to keep work moving while waiting for responses.' : 'Good parallel session usage.',
     };
   }
 
@@ -209,7 +209,7 @@ export class PatternsAnalyzer extends AnalyzerBase {
       checkId: 'file-refs', name: 'File Context Usage', category: 'Context',
       score, status: scoreToStatus(score),
       finding: `${withRefs} of ${reqs.length} requests include file context (${(ratio * 100).toFixed(1)}%).`,
-      recommendation: score < 70 ? 'Reference files with #file to give Copilot better context about your codebase.' : 'Good use of file context.',
+      recommendation: score < 70 ? 'Reference files in your prompts to give OpenCode better context about your codebase.' : 'Good use of file context.',
     };
   }
 

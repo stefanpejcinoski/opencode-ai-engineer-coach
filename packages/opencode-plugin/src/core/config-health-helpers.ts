@@ -10,7 +10,7 @@ import * as path from 'path';
 import { ConfigFileInfo, HookCoverageInfo, Workspace } from './types';
 import { fileUriToPath } from './helpers';
 import {
-  OVERSIZED_INSTRUCTION_LINES, COPILOT_INSTRUCTION_MAX_CHARS,
+  OVERSIZED_INSTRUCTION_LINES,
   CLAUDE_MD_RECOMMENDED_LINES,
 } from './constants';
 
@@ -25,7 +25,6 @@ interface FilePattern {
 }
 
 const KNOWN_FILES: FilePattern[] = [
-  { relativePath: '.github/copilot-instructions.md', kind: 'instruction' },
   { relativePath: '.github/instructions', kind: 'instruction', isDir: true, dirGlob: /\.instructions\.md$/i },
   { relativePath: '.github/prompts', kind: 'prompt', isDir: true, dirGlob: /\.prompt\.md$/i, recurse: true },
   { relativePath: 'prompts', kind: 'prompt', isDir: true, dirGlob: /\.prompt\.md$/i, recurse: true },
@@ -260,7 +259,7 @@ export function scanPersonalSkillFiles(): ConfigFileInfo[] {
   if (!home) return [];
   const files: ConfigFileInfo[] = [];
   const roots = [
-    path.join(home, '.copilot', 'skills'),
+    path.join(home, '.config', 'opencode', 'skills'),
     path.join(home, '.claude', 'skills'),
     path.join(home, '.agents', 'skills'),
   ];
@@ -299,9 +298,6 @@ function analyzeFile(fullPath: string, relativePath: string, kind: ConfigFileInf
     sizeVerdict = 'moderate';
   }
 
-  if (relativePath === '.github/copilot-instructions.md' && chars > COPILOT_INSTRUCTION_MAX_CHARS) {
-    sizeVerdict = 'oversized';
-  }
   if ((relativePath === 'CLAUDE.md' || relativePath === 'CLAUDE.local.md') && lines > CLAUDE_MD_RECOMMENDED_LINES) {
     sizeVerdict = 'oversized';
   }
@@ -338,10 +334,6 @@ function checkMarkdownQuality(content: string, relativePath: string): string[] {
   const fenceOpens = content.match(/^```/gm)?.length || 0;
   if (fenceOpens % 2 !== 0) {
     issues.push('Unclosed code block (```) detected -- ensure all code fences are properly paired');
-  }
-
-  if (relativePath === '.github/copilot-instructions.md' && content.length > COPILOT_INSTRUCTION_MAX_CHARS) {
-    issues.push(`File exceeds ${COPILOT_INSTRUCTION_MAX_CHARS} characters -- Copilot code review truncates beyond this limit`);
   }
 
   if ((relativePath === 'CLAUDE.md' || relativePath === 'CLAUDE.local.md') && lines.length > CLAUDE_MD_RECOMMENDED_LINES) {
@@ -425,7 +417,7 @@ export function generateWorkspaceSuggestions(
 
   const hasAnyInstructions = files.some(f => f.kind === 'instruction' || f.kind === 'claude-md');
   if (!hasAnyInstructions) {
-    suggestions.push('Create a .github/copilot-instructions.md file with project conventions -- this is the single most impactful context file for GitHub Copilot.');
+    suggestions.push('Create an AGENTS.md file with project conventions -- this is the single most impactful context file for OpenCode.');
   }
 
   for (const f of files) {
@@ -434,8 +426,6 @@ export function generateWorkspaceSuggestions(
         suggestions.push(`${f.relativePath} has ${f.lines} lines -- split domain-specific rules into .github/instructions/*.instructions.md files or .github/skills/*/SKILL.md for progressive disclosure.`);
       } else if (f.kind === 'claude-md') {
         suggestions.push(`${f.relativePath} has ${f.lines} lines (recommended: <${CLAUDE_MD_RECOMMENDED_LINES}). Use @import syntax to load domain-specific rules from sub-files.`);
-      } else if (f.relativePath === '.github/copilot-instructions.md' && f.chars > COPILOT_INSTRUCTION_MAX_CHARS) {
-        suggestions.push(`${f.relativePath} exceeds ${COPILOT_INSTRUCTION_MAX_CHARS} chars -- Copilot code review silently truncates beyond this. Move scoped rules to .github/instructions/*.instructions.md.`);
       }
     }
   }

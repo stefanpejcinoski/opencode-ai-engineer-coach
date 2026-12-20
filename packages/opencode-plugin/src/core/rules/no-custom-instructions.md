@@ -13,16 +13,16 @@ thresholds:
 ---
 
 # Description
-Detects when very few requests use custom instructions, missing out on personalized and project-specific responses. Only VS Code (Local Agent) logs which instruction files were active, so only its requests count; the rule never fires without them.
+Detects when very few requests use custom instructions, missing out on personalized and project-specific responses. Only sources that report active instruction files are evaluated; OpenCode sessions that don't report instruction usage are left out, so the rule stays quiet when that data isn't logged.
 
 # When Triggered
-Only {{extra.usagePct}}% of VS Code requests use custom instructions ({{extra.withInstructions}}/{{total}}). Missing out on personalized responses.
+Only {{extra.usagePct}}% of evaluated requests use custom instructions ({{extra.withInstructions}}/{{total}}). Missing out on personalized responses.
 
 # How to Improve
-Create a .github/copilot-instructions.md or .instructions.md file in your workspace to give Copilot persistent context about your project conventions, stack, and coding style.
+Create an AGENTS.md file in your workspace to give OpenCode persistent context about your project conventions, stack, and coding style.
 
 # Examples
-{{extra.withInstructions}} of {{total}} VS Code requests had custom instructions
+{{extra.withInstructions}} of {{total}} evaluated requests had custom instructions
 
 # Detection Logic
 ```detect
@@ -41,8 +41,8 @@ check: usageRate < thresholds.minRate AND instrReportedReqs > thresholds.minReqs
 ```test
 {harness: "Local Agent", customInstructions: []} -> triggered
 {harness: "Local Agent (Server)", customInstructions: []} -> triggered
-{harness: "Local Agent", customInstructions: [".github/copilot-instructions.md"]} -> clean
-{harness: "GitHub Copilot CLI", customInstructions: []} -> clean
+{harness: "Local Agent", customInstructions: ["AGENTS.md"]} -> clean
+{harness: "OpenCode", customInstructions: []} -> clean
 {harness: "Claude", customInstructions: []} -> clean
 {harness: "OpenCode", customInstructions: []} -> clean
 ```

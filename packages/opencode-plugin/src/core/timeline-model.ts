@@ -952,7 +952,7 @@ function unattendedInsight(families: readonly ViewFamily[], namer: Namer, when: 
 function creditsInsight(lanes: readonly TimelineLane[], namer: Namer, when: string): string {
   const credits = sum(lanes, l => l.credits);
   const children = lanes.filter(l => l.s.parent >= 0);
-  if (credits <= 0) return `No AI credits were logged ${when}. Only Copilot logs credits; other harnesses show time and turns.`;
+  if (credits <= 0) return `No AI credits were logged ${when}. OpenCode sessions show time and turns.`;
   if (children.length === 0) {
     return `None of the ${plural(lanes.length, 'session', 'sessions')} shown has a linked parent session, so none of the credits went to child sessions.`;
   }
@@ -1296,7 +1296,7 @@ export function familiesInsights(t: FamiliesTotals): string[] {
   if (t.families === 0) return [];
   const tips: string[] = [];
   const families = (n: number) => plural(n, 'family', 'families');
-  const noCredits = 'No AI credits were logged: only Copilot logs credits.';
+  const noCredits = 'OpenCode logs no AI credits.';
   if (t.needed.families === 0) {
     tips.push(`No prompt or answer from you was recorded in a child session of ${t.families === 1 ? 'the family' : `any of the ${families(t.families)}`}.`
       + (t.totalCredits > 0 ? ` ${t.families === 1 ? 'It' : 'They'} used ${t.alone.creditShare.toFixed(0)}% of all credits.` : ` ${noCredits}`));

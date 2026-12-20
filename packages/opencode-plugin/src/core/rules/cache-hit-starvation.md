@@ -13,7 +13,7 @@ thresholds:
 ---
 
 # Description
-Detects requests with large prompts (>5K input tokens) where almost none of the prompt is being served from the model's prompt cache. Low cache hit rates mean every request pays full price for the same prefixes — usually caused by churning instructions, frequent compaction, or unstable system prompts. Only requests whose harness reports cache usage count. `cacheReadTokens` and `cacheWriteTokens` are null when the harness doesn't report cache usage, as with VS Code chat logs, and those requests are never reported as starved. They are 0 when the harness reported no cache reads or writes, for example with prompt caching turned off, and those requests count as fully uncached.
+Detects requests with large prompts (>5K input tokens) where almost none of the prompt is being served from the model's prompt cache. Low cache hit rates mean every request pays full price for the same prefixes — usually caused by churning instructions, frequent compaction, or unstable system prompts. Only requests whose harness reports cache usage count. `cacheReadTokens` and `cacheWriteTokens` are null when cache usage isn't reported, and those requests are never reported as starved. They are 0 when the harness reported no cache reads or writes, for example with prompt caching turned off, and those requests count as fully uncached.
 
 # When Triggered
 {{count}} requests had prompts >{{extra.minPromptTokens}} tokens but only {{extra.cachePctLabel}} of input tokens came from cache. Each long-prompt request is paying full price for context the model has seen before.

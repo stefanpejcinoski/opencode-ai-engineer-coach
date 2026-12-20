@@ -22,14 +22,14 @@ export function renderSkillsPage(ctx: PageContext): UiNode {
           "warning",
         )
       : notice(
-          "Community catalog matching (awesome-copilot) is not available in the desktop GUI — analysis runs locally and no network calls are made from this view.",
+          "Community catalog matching is not available in the desktop GUI — analysis runs locally and no network calls are made from this view.",
           "info",
         ),
     ui.row({ gap: 12, wrap: true, align: "stretch" }, [
       statCard("Workflow clusters", formatNum(clusters.length)),
       statCard("Total repetitions", formatNum(d.totalRepetitions)),
       statCard("Estimated time saved", `${Math.round(asFiniteNumber(d.estimatedTimeSavedMins))} min`),
-      statCard("Model-assisted catalog", ctx.llm ? "Available in VS Code host" : "Unavailable", {
+      statCard("Model-assisted catalog", ctx.llm ? "Not available in desktop GUI" : "Unavailable", {
         minW: 180,
       }),
     ]),

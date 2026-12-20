@@ -10,7 +10,7 @@
 import type { CacheAttribution, CacheCauseKey, CacheCauseSummary, CacheCost } from './types';
 import { CACHE_TIP_MIN_BREAKS, CACHE_TIP_MIN_MAIN_CALLS, CACHE_TIP_MIN_REBUILT_PCT } from './constants';
 
-const GUIDE = 'GitHub\u2019s \u201cPreserve the cache\u201d guidance (docs.github.com/en/copilot/tutorials/optimize-ai-usage)';
+const GUIDE = 'the OpenCode docs (opencode.ai/docs)';
 const MISS_COST_TIP_PCT = 25;
 
 function formatTokens(n: number): string {

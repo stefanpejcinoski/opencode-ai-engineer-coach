@@ -13,13 +13,13 @@ thresholds:
 ---
 
 # Description
-Audits your context engineering setup: custom agents, skills, MCP tools, file references, and custom instructions. Missing components limit AI effectiveness. Only VS Code (Local Agent) logs which instruction files were active, so the custom-instructions signal counts VS Code requests only, and without them it's left out of the total.
+Audits your context engineering setup: custom agents, skills, MCP tools, file references, and custom instructions. Missing components limit AI effectiveness. OpenCode sessions don't report which instruction files were active, so the custom-instructions signal is left out when that data isn't logged.
 
 # When Triggered
 {{count}} of {{total}} context engineering signals missing. Your AI lacks the context to be maximally effective.
 
 # How to Improve
-Level up your context engineering: create AGENTS.md for custom agents, SKILL.md for domain knowledge, connect MCP tools, use #file references, and add .instructions.md with project conventions.
+Level up your context engineering: add AGENTS.md with project conventions, define custom agents, create SKILL.md for domain knowledge, connect MCP tools, and reference files in your prompts.
 
 # Examples
 {{extra.gapCount}} of {{extra.signalCount}} context engineering signals missing
@@ -31,7 +31,7 @@ match: true
 aggregate: count
 reqCount: count
 hasSubAgents: someWhere(allReqs, "agentName", "!=", "") AND \
-  someWhere(allReqs, "agentName", "!=", "copilot") AND \
+  someWhere(allReqs, "agentName", "!=", "OpenCode") AND \
   someWhere(allReqs, "agentMode", "agent")
 hasSkills: flatCount(allReqs, "skillsUsed") > 0
 hasMcp: flatSomeWhere(allReqs, "toolsUsed", ".", "mcp_", "startsWith")
@@ -57,7 +57,7 @@ severity: gapCount >= 4
 {harness: "Claude"} -> triggered
 {harness: "Local Agent", agentName: "reviewer", agentMode: "agent", skillsUsed: ["pdf"], toolsUsed: ["mcp_github_search"], referencedFiles: ["src/app.ts"]} -> triggered
 {harness: "Local Agent (Insiders)", agentName: "reviewer", agentMode: "agent", skillsUsed: ["pdf"], toolsUsed: ["mcp_github_search"], referencedFiles: ["src/app.ts"]} -> triggered
-{harness: "Local Agent", agentName: "reviewer", agentMode: "agent", skillsUsed: ["pdf"], toolsUsed: ["mcp_github_search"], referencedFiles: ["src/app.ts"], customInstructions: [".github/copilot-instructions.md"]} -> clean
+{harness: "Local Agent", agentName: "reviewer", agentMode: "agent", skillsUsed: ["pdf"], toolsUsed: ["mcp_github_search"], referencedFiles: ["src/app.ts"], customInstructions: ["AGENTS.md"]} -> clean
 {harness: "Claude", agentName: "reviewer", agentMode: "agent", skillsUsed: ["pdf"], toolsUsed: ["mcp_github_search"], referencedFiles: ["src/app.ts"]} -> clean
-{harness: "GitHub Copilot CLI", agentName: "reviewer", agentMode: "agent", toolsUsed: ["mcp_github_search"], referencedFiles: ["src/app.ts"]} -> triggered
+{harness: "OpenCode", agentName: "reviewer", agentMode: "agent", toolsUsed: ["mcp_github_search"], referencedFiles: ["src/app.ts"]} -> triggered
 ```
